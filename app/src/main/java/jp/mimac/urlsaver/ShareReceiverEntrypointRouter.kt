@@ -174,6 +174,6 @@ internal object ShareReceiverEntrypointRouter {
             encodedPath.contains("//")
     }
 
-    private const val PRODUCTION_INVITE_LINK_HOST = "rinbam-app.miyamibu.chatgpt.site"
-    private const val LEGACY_INVITE_LINK_HOST = "miyamibu.xyz"
+    private const val PRODUCTION_INVITE_LINK_HOST = "miyamibu.xyz"
+    private const val LEGACY_INVITE_LINK_HOST = "rinbam-app.miyamibu.chatgpt.site"
 }

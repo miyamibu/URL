@@ -139,7 +139,7 @@ class ShareReceiverActivityEntrypointTest {
         val context = ApplicationProvider.getApplicationContext<UrlSaverApp>()
         val intent = Intent(context, ShareReceiverActivity::class.java).apply {
             action = Intent.ACTION_VIEW
-            data = Uri.parse("https://rinbam-app.miyamibu.chatgpt.site/invite/production-token")
+            data = Uri.parse("https://miyamibu.xyz/invite/production-token")
         }
 
         val controller = Robolectric.buildActivity(ShareReceiverActivity::class.java, intent).setup()
