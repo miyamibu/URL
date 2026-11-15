@@ -8,6 +8,7 @@ import jp.mimac.urlsaver.data.SHARE_DEGRADATION_TRUNCATED_TO_FIRST_URL
 import jp.mimac.urlsaver.data.SHARE_DEGRADATION_TRUNCATED_TO_MAX_URLS
 import jp.mimac.urlsaver.domain.AssignTagResult
 import jp.mimac.urlsaver.domain.CreateTagResult
+import jp.mimac.urlsaver.data.SaveMemoResult
 import jp.mimac.urlsaver.domain.SaveResult
 import jp.mimac.urlsaver.domain.SharedTagMemberRole
 import jp.mimac.urlsaver.domain.SharedTagScope
@@ -34,6 +35,7 @@ internal interface ShareReceiverOperations {
     suspend fun canAssignSharedTag(tagId: Long): Boolean = false
     suspend fun createLocalTag(name: String): CreateTagResult
     suspend fun findLocalTagIdByName(name: String): Long?
+    suspend fun saveMemo(entryId: Long, rawMemo: String): SaveMemoResult
 }
 
 internal class RepositoryShareReceiverOperations(
@@ -63,6 +65,10 @@ internal class RepositoryShareReceiverOperations(
     override suspend fun findLocalTagIdByName(name: String): Long? {
         return container.tagRepository.findLocalTagIdByName(name)
     }
+
+    override suspend fun saveMemo(entryId: Long, rawMemo: String): SaveMemoResult {
+        return container.repository.saveMemo(entryId, rawMemo)
+    }
 }
 
 internal data class ShareReceiverUiState(
@@ -77,6 +83,11 @@ internal data class ShareReceiverUiState(
     val resultMessage: String? = null,
     val retryMessage: String? = null,
     val pendingCount: Int = 0,
+    val quickMemo: String = "",
+    val showQuickMemo: Boolean = false,
+    val isSavingQuickMemo: Boolean = false,
+    val quickMemoSaveError: String? = null,
+    val quickMemoSaved: Boolean = false,
 ) {
     val hasPendingShare: Boolean get() = pendingCount > 0
 }
@@ -95,6 +106,8 @@ internal class ShareReceiverViewModel(
     private var sharedTagChecks = 0
     private var createTagJob: Job? = null
     private var tagCreationGeneration = 0L
+    private var isSavingQuickMemo = false
+    private var quickMemoError: String? = null
     private val _uiState = MutableStateFlow(buildUiState())
     val uiState: StateFlow<ShareReceiverUiState> = _uiState
     private val meaningfulActionChannel = Channel<Unit>(capacity = Channel.BUFFERED)
@@ -172,6 +185,42 @@ internal class ShareReceiverViewModel(
         if (isTagEditingDisabled()) return
         durableState = durableState.copy(newTagName = name, tagCreateError = null)
         persistAndPublish()
+    }
+
+    fun updateQuickMemo(memo: String) {
+        durableState = durableState.copy(quickMemo = memo, quickMemoSaved = false)
+        quickMemoError = null
+        persistAndPublish()
+    }
+
+    fun saveQuickMemo() {
+        if (isSavingQuickMemo || !canShowQuickMemo()) return
+        val memo = durableState.quickMemo.trim()
+        if (memo.isEmpty() || !UrlRules.isMemoLengthValid(memo)) return
+        val entryId = quickMemoEntryId() ?: return
+        isSavingQuickMemo = true
+        publish()
+        viewModelScope.launch {
+            try {
+                val result = operations.saveMemo(entryId, memo)
+                if (result.success) {
+                    durableState = durableState.copy(quickMemoSaved = true)
+                } else {
+                    quickMemoError = if (result.tooLong) {
+                        "2000文字以内で入力してください"
+                    } else {
+                        "メモを保存できませんでした。入力を残したまま再試行できます。"
+                    }
+                }
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Exception) {
+                quickMemoError = "メモを保存できませんでした。入力を残したまま再試行できます。"
+            } finally {
+                isSavingQuickMemo = false
+                persistAndPublish()
+            }
+        }
     }
 
     fun createLocalTag() {
@@ -260,6 +309,7 @@ internal class ShareReceiverViewModel(
                     durableState.copy(
                         resultMessage = buildCompletionMessage(durableState),
                         retryMessage = null,
+                        quickMemo = initialQuickMemoValue(durableState),
                     )
                 } else {
                     durableState.copy(
@@ -283,6 +333,8 @@ internal class ShareReceiverViewModel(
         createTagJob = null
         isCreatingTag = false
         isSaving = false
+        isSavingQuickMemo = false
+        quickMemoError = null
         durableState = ShareReceiverDurableState()
         savedStateHandle[STATE_KEY] = null
         publish()
@@ -308,6 +360,7 @@ internal class ShareReceiverViewModel(
                         ShareReceiverCompletedItem(
                             item.url,
                             item.savedResult ?: ShareSaveResult.DUPLICATE_ACTIVE.name,
+                            item.entryId,
                         ),
                     ),
                 )
@@ -370,7 +423,7 @@ internal class ShareReceiverViewModel(
         }
 
         return ShareReceiverItemAttempt(
-            completedItems = listOf(ShareReceiverCompletedItem(item.url, saveResult.result.name)),
+            completedItems = listOf(ShareReceiverCompletedItem(item.url, saveResult.result.name, saveResult.entryId)),
             meaningfulAction = saveResult.result == ShareSaveResult.CREATED ||
                 saveResult.result == ShareSaveResult.RESTORED_FROM_PENDING_DELETE,
         )
@@ -480,7 +533,28 @@ internal class ShareReceiverViewModel(
             resultMessage = durableState.resultMessage,
             retryMessage = durableState.retryMessage,
             pendingCount = durableState.pendingItems.size,
+            quickMemo = durableState.quickMemo,
+            showQuickMemo = canShowQuickMemo(),
+            isSavingQuickMemo = isSavingQuickMemo,
+            quickMemoSaveError = quickMemoError,
+            quickMemoSaved = durableState.quickMemoSaved,
         )
+    }
+
+    private fun canShowQuickMemo(): Boolean {
+        if (durableState.quickMemoSaved) return false
+        if (durableState.pendingItems.isNotEmpty()) return false
+        if (durableState.originalUrls.size != 1) return false
+        if (durableState.memo.isNullOrBlank() && durableState.quickMemo.isBlank()) return false
+        return quickMemoEntryId() != null
+    }
+
+    private fun quickMemoEntryId(): Long? {
+        if (durableState.originalUrls.size != 1) return null
+        val completed = durableState.completedItems.singleOrNull() ?: return null
+        if (completed.result != ShareSaveResult.CREATED.name) return null
+        if (durableState.pendingItems.isNotEmpty()) return null
+        return completed.entryId
     }
 
     private fun buildCompletionMessage(state: ShareReceiverDurableState): String {
@@ -520,6 +594,13 @@ internal class ShareReceiverViewModel(
                 append("\n完了済みの${state.completedItems.size}件は再送しません。")
             }
         }
+    }
+
+    private fun initialQuickMemoValue(state: ShareReceiverDurableState): String {
+        if (state.originalUrls.size != 1) return ""
+        val completed = state.completedItems.singleOrNull() ?: return ""
+        if (completed.result != ShareSaveResult.CREATED.name) return ""
+        return state.memo.orEmpty()
     }
 
     private fun shareReceiverResultText(result: ShareSaveResult, degradationNotice: String?): String {
@@ -599,6 +680,8 @@ private data class ShareReceiverDurableState(
     val completedItems: List<ShareReceiverCompletedItem> = emptyList(),
     val resultMessage: String? = null,
     val retryMessage: String? = null,
+    val quickMemo: String = "",
+    val quickMemoSaved: Boolean = false,
 )
 
 @Serializable
@@ -615,6 +698,7 @@ private data class ShareReceiverPendingItem(
 private data class ShareReceiverCompletedItem(
     val url: String,
     val result: String,
+    val entryId: Long? = null,
 )
 
 private data class ShareReceiverItemAttempt(

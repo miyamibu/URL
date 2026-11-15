@@ -20,6 +20,7 @@ struct AppNotification: Identifiable, Equatable {
         case undoTitle(Int64, String?)
         case retryTitle(Int64, String)
         case retryMemo(Int64, String)
+        case editMemo(Int64)
     }
 
     let id = UUID()
@@ -252,6 +253,7 @@ final class URLSaverAppModel: ObservableObject {
     @Published private(set) var sharedTagNotificationAuthorizationStatus: UNAuthorizationStatus = .notDetermined
     @Published var selectedTab: RootTab = .main
     @Published var navigationPath: [Int64] = []
+    @Published var pendingMemoEditorEntryID: Int64?
     @Published var currentNotification: AppNotification?
 
     private let services: AppServices
@@ -2012,6 +2014,9 @@ final class URLSaverAppModel: ObservableObject {
             Task { _ = await saveTitle(entryID: entryID, text: text) }
         case .retryMemo(let entryID, let text):
             Task { _ = await saveMemo(entryID: entryID, text: text) }
+        case .editMemo(let entryID):
+            openEntry(entryID)
+            pendingMemoEditorEntryID = entryID
         }
     }
 
@@ -2109,7 +2114,15 @@ final class URLSaverAppModel: ObservableObject {
         case .batchProcessed:
             break
         case .created:
-            enqueueNotification(AppNotification(message: "保存しました", actionLabel: nil, action: nil, autoDismissAfter: 3))
+            // 項目5: 手動保存・URLスキーム保存も保存直後のメモ導線を持つ（共有と同じタイミング）。
+            enqueueNotification(
+                AppNotification(
+                    message: "保存しました",
+                    actionLabel: "メモを書く",
+                    action: saveResult.entryID.map(AppNotification.Action.editMemo),
+                    autoDismissAfter: 5
+                )
+            )
         case .duplicateActive:
             enqueueNotification(
                 AppNotification(
@@ -2181,7 +2194,17 @@ final class URLSaverAppModel: ObservableObject {
                 )
             }
         case .created:
-            enqueueNotification(AppNotification(message: "保存しました", actionLabel: nil, action: nil, autoDismissAfter: 3))
+            // 項目5: 共有保存（Share Extensionハンドオフ）直後の1行クイックメモ導線。
+            // Extensionは保存後にすぐホストアプリへ遷移する設計のため、
+            // 導線は通知アクション（詳細のメモ欄を直接開く）で実現する。
+            enqueueNotification(
+                AppNotification(
+                    message: "保存しました",
+                    actionLabel: "メモを書く",
+                    action: report.entryID.map(AppNotification.Action.editMemo),
+                    autoDismissAfter: 5
+                )
+            )
         case .duplicateActive:
             enqueueNotification(
                 AppNotification(

@@ -298,6 +298,13 @@ private fun ShareReceiverContent(
                     receiverState.resultMessage != null || tagImportResultMessage != null -> {
                         ShareReceiverResultContent(
                             message = receiverState.resultMessage ?: requireNotNull(tagImportResultMessage),
+                            showQuickMemo = receiverState.showQuickMemo,
+                            memoValue = receiverState.quickMemo,
+                            isSavingMemo = receiverState.isSavingQuickMemo,
+                            memoSaveError = receiverState.quickMemoSaveError,
+                            memoSaved = receiverState.quickMemoSaved,
+                            onMemoChange = viewModel::updateQuickMemo,
+                            onSaveMemo = viewModel::saveQuickMemo,
                             onFinish = onFinish,
                         )
                     }
@@ -662,6 +669,13 @@ private fun ShareReceiverTagRow(
 @Composable
 private fun ShareReceiverResultContent(
     message: String,
+    showQuickMemo: Boolean = false,
+    memoValue: String = "",
+    isSavingMemo: Boolean = false,
+    memoSaveError: String? = null,
+    memoSaved: Boolean = false,
+    onMemoChange: (String) -> Unit = {},
+    onSaveMemo: () -> Unit = {},
     onFinish: () -> Unit,
 ) {
     Spacer(Modifier.height(56.dp))
@@ -673,6 +687,61 @@ private fun ShareReceiverResultContent(
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.fillMaxWidth(),
     )
+    if (showQuickMemo && memoSaved) {
+        Spacer(Modifier.height(20.dp))
+        Text(
+            text = "メモを保存しました",
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.primary,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+    if (showQuickMemo && !memoSaved) {
+        Spacer(Modifier.height(20.dp))
+        androidx.compose.material3.OutlinedTextField(
+            value = memoValue,
+            onValueChange = onMemoChange,
+            label = { Text("メモ（任意）") },
+            placeholder = { Text("共有元テキストを確認しつつ、1行メモを足せます") },
+            supportingText = {
+                Text(
+                    when {
+                        memoSaveError != null -> memoSaveError
+                        else -> "保存しないで完了することもできます"
+                    },
+                )
+            },
+            isError = memoSaveError != null,
+            enabled = !isSavingMemo,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("share_receiver_quick_memo_input"),
+            maxLines = 4,
+        )
+        Spacer(Modifier.height(12.dp))
+        Button(
+            onClick = onSaveMemo,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .testTag("share_receiver_quick_memo_save"),
+            enabled = !isSavingMemo && memoValue.isNotBlank(),
+        ) {
+            if (isSavingMemo) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(16.dp),
+                    strokeWidth = 2.dp,
+                )
+                Spacer(Modifier.width(8.dp))
+            }
+            Text(
+                if (memoSaveError == null) "メモを保存" else "再試行",
+                style = MaterialTheme.typography.titleMedium,
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+    }
     Spacer(Modifier.height(32.dp))
     Button(
         onClick = onFinish,

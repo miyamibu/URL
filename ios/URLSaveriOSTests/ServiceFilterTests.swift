@@ -524,6 +524,29 @@ final class ServiceFilterTests: XCTestCase {
         }
     }
 
+    func testQuickMemoAfterSaveUsesNotificationActionToOpenMemoEditor() throws {
+        // 項目5: 保存直後の1行クイックメモ導線（iOS）。
+        // Share Extensionは保存後にすぐホストアプリへ遷移する設計のため、
+        // 導線は「保存しました」通知のアクション（詳細のメモ欄を直接開く）で実現する。
+        let appModelSource = try String(contentsOf: appModelSourceURL(), encoding: .utf8)
+
+        // 通知アクションの定義と消費
+        XCTAssertTrue(appModelSource.contains("case editMemo(Int64)"))
+        XCTAssertTrue(appModelSource.contains("case .editMemo(let entryID):"))
+        XCTAssertTrue(appModelSource.contains("pendingMemoEditorEntryID = entryID"))
+        XCTAssertTrue(appModelSource.contains("@Published var pendingMemoEditorEntryID: Int64?"))
+
+        // 共有ハンドオフ保存（.created）で通知アクションが付く
+        XCTAssertTrue(appModelSource.contains("actionLabel: \"メモを書く\""))
+
+        let detailSource = try String(contentsOf: detailViewSourceURL(), encoding: .utf8)
+        // DetailViewは保存直後導線の要求を消費してメモ欄を開く
+        XCTAssertTrue(detailSource.contains("openPendingMemoEditorIfNeeded()"))
+        XCTAssertTrue(detailSource.contains("model.pendingMemoEditorEntryID == entryID"))
+        // メモシートを閉じたら要求をクリアする（ポップ時に丸ごと再発火しない）
+        XCTAssertTrue(detailSource.contains("if !newValue { model.pendingMemoEditorEntryID = nil }"))
+    }
+
     func testMediaSortIndexParsesZeroPaddedPrefix() {
         XCTAssertEqual(rinbamMediaSortIndex(from: "000_shortcode_item_0.jpg"), 0)
         XCTAssertEqual(rinbamMediaSortIndex(from: "001_shortcode_item_1.mp4"), 1)

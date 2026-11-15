@@ -498,7 +498,13 @@ struct DetailView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
         .toolbar(.hidden, for: .navigationBar)
-        .sheet(isPresented: $isShowingMemoEditor) {
+        .sheet(isPresented: Binding(
+            get: { isShowingMemoEditor },
+            set: { newValue in
+                isShowingMemoEditor = newValue
+                if !newValue { model.pendingMemoEditorEntryID = nil }
+            }
+        )) {
             MemoEditorSheet(
                 memoText: $memoText,
                 saveError: $memoSaveError,
@@ -565,7 +571,20 @@ struct DetailView: View {
         }
         .onAppear {
             titleText = entry?.userTitle ?? ""
+            openPendingMemoEditorIfNeeded()
         }
+        .onChange(of: model.pendingMemoEditorEntryID) { _, _ in
+            openPendingMemoEditorIfNeeded()
+        }
+    }
+
+    /// 項目5: 保存直後の「メモを書く」通知アクションで開かれた詳細は、メモ欄を直接開く。
+    private func openPendingMemoEditorIfNeeded() {
+        guard model.pendingMemoEditorEntryID == entryID, !isShowingMemoEditor, let entry else { return }
+        memoText = entry.memo
+        memoSaveError = nil
+        isSavingMemo = false
+        isShowingMemoEditor = true
     }
 
     private func reloadMetadata() {

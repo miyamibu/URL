@@ -4,6 +4,7 @@ import androidx.lifecycle.SavedStateHandle
 import jp.mimac.urlsaver.domain.AssignTagResult
 import jp.mimac.urlsaver.domain.CreateTagResult
 import jp.mimac.urlsaver.domain.SaveResult
+import jp.mimac.urlsaver.data.SaveMemoResult
 import jp.mimac.urlsaver.domain.ShareSaveResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -337,6 +338,175 @@ class ShareReceiverRetryContractTest {
         assertFalse(viewModel.uiState.value.isCheckingSharedTag)
     }
 
+    @Test
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun quickMemoSavesOneLineForSingleCreatedURLAndPreseedsSharedMemo() = runTest {
+        val url = "https://example.com/quick-memo"
+        val operations = FakeShareReceiverOperations().apply {
+            enqueueSave(url, SaveResult(ShareSaveResult.CREATED, entryId = 701L))
+        }
+        val viewModel = ShareReceiverViewModel(operations, SavedStateHandle())
+        viewModel.initialize(
+            ShareReceiverPayload.Pending(
+                urls = listOf(url),
+                isBatch = false,
+                memo = "共有元の説明テキスト",
+                degradationNotice = null,
+            ),
+        )
+
+        viewModel.savePendingShare()
+        advanceUntilIdle()
+
+        val stateAfterSave = viewModel.uiState.value
+        assertTrue(stateAfterSave.showQuickMemo)
+        assertEquals("共有元の説明テキスト", stateAfterSave.quickMemo)
+        assertTrue(operations.saveMemoCalls.isEmpty())
+
+        viewModel.updateQuickMemo("共有元の説明テキスト あとで読む")
+        viewModel.saveQuickMemo()
+        advanceUntilIdle()
+
+        assertEquals(listOf(701L to "共有元の説明テキスト あとで読む"), operations.saveMemoCalls)
+        val savedState = viewModel.uiState.value
+        assertTrue(savedState.quickMemoSaved)
+        assertFalse(savedState.showQuickMemo)
+    }
+
+    @Test
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun quickMemoSkippedForDuplicateBatchAndEmptyMemo() = runTest {
+        val duplicateURL = "https://example.com/duplicate"
+        val operations = FakeShareReceiverOperations().apply {
+            enqueueSave(duplicateURL, SaveResult(ShareSaveResult.DUPLICATE_ACTIVE, entryId = 801L))
+        }
+        val duplicateViewModel = ShareReceiverViewModel(operations, SavedStateHandle())
+        duplicateViewModel.initialize(
+            ShareReceiverPayload.Pending(listOf(duplicateURL), isBatch = false, degradationNotice = null),
+        )
+        duplicateViewModel.savePendingShare()
+        advanceUntilIdle()
+        assertFalse(duplicateViewModel.uiState.value.showQuickMemo)
+
+        val firstURL = "https://example.com/batch-first"
+        val secondURL = "https://example.com/batch-second"
+        val batchOperations = FakeShareReceiverOperations().apply {
+            enqueueSave(firstURL, SaveResult(ShareSaveResult.CREATED, entryId = 802L))
+            enqueueSave(secondURL, SaveResult(ShareSaveResult.CREATED, entryId = 803L))
+        }
+        val batchViewModel = ShareReceiverViewModel(batchOperations, SavedStateHandle())
+        batchViewModel.initialize(
+            ShareReceiverPayload.Pending(
+                urls = listOf(firstURL, secondURL),
+                isBatch = true,
+                memo = "共有メモ",
+                degradationNotice = null,
+            ),
+        )
+        batchViewModel.updateQuickMemo("バッチではメモ欄を出さない")
+        batchViewModel.savePendingShare()
+        advanceUntilIdle()
+        assertFalse(batchViewModel.uiState.value.showQuickMemo)
+        assertTrue(batchOperations.saveMemoCalls.isEmpty())
+
+        val plainURL = "https://example.com/plain"
+        val plainOperations = FakeShareReceiverOperations().apply {
+            enqueueSave(plainURL, SaveResult(ShareSaveResult.CREATED, entryId = 804L))
+        }
+        val plainViewModel = ShareReceiverViewModel(plainOperations, SavedStateHandle())
+        plainViewModel.initialize(
+            ShareReceiverPayload.Pending(listOf(plainURL), isBatch = false, degradationNotice = null),
+        )
+        plainViewModel.savePendingShare()
+        advanceUntilIdle()
+        assertFalse(plainViewModel.uiState.value.showQuickMemo)
+        assertTrue(plainOperations.saveMemoCalls.isEmpty())
+    }
+
+    @Test
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun quickMemoFailureKeepsInputAndSurvivesRecreation() = runTest {
+        val url = "https://example.com/quick-memo-retry"
+        val handle = SavedStateHandle()
+        val operations = FakeShareReceiverOperations().apply {
+            enqueueSave(url, SaveResult(ShareSaveResult.CREATED, entryId = 901L))
+        }
+        val payload = ShareReceiverPayload.Pending(
+            urls = listOf(url),
+            isBatch = false,
+            memo = "最初のメモ",
+            degradationNotice = null,
+        )
+        val viewModel = ShareReceiverViewModel(operations, handle)
+        viewModel.initialize(payload)
+        viewModel.savePendingShare()
+        advanceUntilIdle()
+        viewModel.updateQuickMemo("修正版メモ")
+        operations.enqueueMemoResult(SaveMemoResult(success = false))
+        viewModel.saveQuickMemo()
+        advanceUntilIdle()
+
+        val failedState = viewModel.uiState.value
+        assertTrue(failedState.showQuickMemo)
+        assertFalse(failedState.quickMemoSaved)
+        assertNotNull(failedState.quickMemoSaveError)
+        assertEquals("修正版メモ", failedState.quickMemo)
+
+        val restored = ShareReceiverViewModel(operations, handle)
+        restored.initialize(payload)
+        val restoredState = restored.uiState.value
+        assertTrue(restoredState.showQuickMemo)
+        assertEquals("修正版メモ", restoredState.quickMemo)
+        assertFalse(restoredState.quickMemoSaved)
+
+        restored.saveQuickMemo()
+        advanceUntilIdle()
+        assertEquals(listOf(901L to "修正版メモ", 901L to "修正版メモ"), operations.saveMemoCalls)
+        assertTrue(restored.uiState.value.quickMemoSaved)
+        assertFalse(restored.uiState.value.showQuickMemo)
+    }
+
+    @Test
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun quickMemoOversizeInputIsRejectedByLengthGuard() = runTest {
+        val url = "https://example.com/quick-memo-too-long"
+        val operations = FakeShareReceiverOperations().apply {
+            enqueueSave(url, SaveResult(ShareSaveResult.CREATED, entryId = 1001L))
+        }
+        val viewModel = ShareReceiverViewModel(operations, SavedStateHandle())
+        viewModel.initialize(
+            ShareReceiverPayload.Pending(
+                urls = listOf(url),
+                isBatch = false,
+                memo = "共有メモ",
+                degradationNotice = null,
+            ),
+        )
+        viewModel.savePendingShare()
+        advanceUntilIdle()
+
+        viewModel.updateQuickMemo("あ".repeat(2001))
+        viewModel.saveQuickMemo()
+        advanceUntilIdle()
+
+        assertTrue(operations.saveMemoCalls.isEmpty())
+        assertTrue(viewModel.uiState.value.showQuickMemo)
+        assertFalse(viewModel.uiState.value.quickMemoSaved)
+    }
+
+    @Test
+    fun shareReceiverResultContentExposesQuickMemoWidgets() {
+        val source = File("src/main/java/jp/mimac/urlsaver/ShareReceiverActivity.kt").readText()
+
+        assertTrue(source.contains("showQuickMemo = receiverState.showQuickMemo"))
+        assertTrue(source.contains("onMemoChange = viewModel::updateQuickMemo"))
+        assertTrue(source.contains("onSaveMemo = viewModel::saveQuickMemo"))
+        assertTrue(source.contains("share_receiver_quick_memo_input"))
+        assertTrue(source.contains("share_receiver_quick_memo_save"))
+        assertTrue(source.contains("メモを保存しました"))
+        assertTrue(source.contains("保存しないで完了することもできます"))
+    }
+
     private class FakeShareReceiverOperations : ShareReceiverOperations {
         private val saveResults = mutableMapOf<String, MutableList<SaveResult>>()
         private val assignResults = mutableMapOf<Pair<Long, Long>, MutableList<AssignTagResult>>()
@@ -347,6 +517,8 @@ class ShareReceiverRetryContractTest {
         val saveCalls = mutableListOf<String>()
         val assignCalls = mutableListOf<Pair<Long, Long>>()
         val createTagCalls = mutableListOf<String>()
+        val saveMemoCalls = mutableListOf<Pair<Long, String>>()
+        val saveMemoResults = mutableListOf<SaveMemoResult>()
         var createTagResult: CompletableDeferred<CreateTagResult>? = null
 
         fun enqueueSave(url: String, result: SaveResult) {
@@ -374,5 +546,14 @@ class ShareReceiverRetryContractTest {
         }
 
         override suspend fun findLocalTagIdByName(name: String): Long? = null
+
+        override suspend fun saveMemo(entryId: Long, rawMemo: String): SaveMemoResult {
+            saveMemoCalls += entryId to rawMemo
+            return saveMemoResults.removeFirstOrNull() ?: SaveMemoResult(success = true)
+        }
+
+        fun enqueueMemoResult(result: SaveMemoResult) {
+            saveMemoResults += result
+        }
     }
 }
