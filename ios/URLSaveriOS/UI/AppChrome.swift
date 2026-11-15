@@ -109,6 +109,67 @@ enum EntryListSortOption: String, CaseIterable, Identifiable {
     }
 }
 
+/// 項目6: ホームの静的スマートフィルタ。未選択 = nil。ドメイン選択とは排他。
+enum HomeSmartFilterKind: String, CaseIterable, Identifiable {
+    case untagged
+    case recent7Days
+    case withMemo
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .untagged: return "タグなし"
+        case .recent7Days: return "最近7日"
+        case .withMemo: return "メモあり"
+        }
+    }
+}
+
+/// 項目6: 静的スマートフィルタ（タグなし / 最近7日 / メモあり / ドメイン別）。
+/// どちらのフィルタも未選択ならそのまま返す。静的とドメインは排他。
+func smartFilteredEntries(
+    _ entries: [URLRecord],
+    localTagAssignments: [Int64: Set<Int64>],
+    smartFilter: HomeSmartFilterKind?,
+    domainFilter: String?
+) -> [URLRecord] {
+    guard smartFilter != nil || domainFilter != nil else { return entries }
+    let sevenDaysAgo = Date().addingTimeInterval(-7 * 24 * 60 * 60)
+    return entries.filter { entry in
+        let staticMatches: Bool
+        switch smartFilter {
+        case .untagged:
+            staticMatches = (localTagAssignments[entry.id] ?? []).isEmpty
+        case .recent7Days:
+            staticMatches = entry.createdAt >= sevenDaysAgo
+        case .withMemo:
+            staticMatches = !entry.memo.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        case nil:
+            staticMatches = true
+        }
+        let domainMatches = domainFilter.map { entry.normalizedHost == $0 } ?? true
+        return staticMatches && domainMatches
+    }
+}
+
+/// 項目6: ドメイン別フィルタの候補（上位30、昇順）。
+func availableHomeDomains(from entries: [URLRecord]) -> [String] {
+    let uniqueHosts = entries
+        .map(\.normalizedHost)
+        .filter { !$0.isEmpty }
+        .uniqued(String.self)
+    return Array(uniqueHosts.sorted().prefix(30))
+}
+
+extension Sequence {
+    /// 重複を除去（順序維持）。availableHomeDomains 用の軽量ヘルパー。
+    func uniqued<T: Hashable>(_: T.Type) -> [T] where Element == T {
+        var seen = Set<T>()
+        return filter { seen.insert($0).inserted }
+    }
+}
+
 func canRenameSharedTag(currentUserRole: SharedTagMemberRole?) -> Bool {
     currentUserRole == .owner || currentUserRole == .editor
 }
@@ -1954,19 +2015,6 @@ struct MainEntryListControlRow: View {
     @Binding var homeEntryLayout: HomeEntryLayout
     @Binding var gridInfoVisible: Bool
 
-    @ViewBuilder
-    var body: some View {
-        HStack(alignment: .center, spacing: 8) {
-            sortMenu(expanded: true)
-                .frame(maxWidth: .infinity)
-            displayMethodControl(expanded: true)
-                .frame(maxWidth: .infinity)
-            imageVisibilityControl(expanded: true)
-                .frame(maxWidth: .infinity)
-        }
-        .padding(.horizontal, 14)
-    }
-
     private var sortDirectionTitle: String {
         if sortOption == .addedDate {
             return isAscending ? "古い順" : "新しい順"
@@ -1985,7 +2033,69 @@ struct MainEntryListControlRow: View {
         return gridInfoVisible ? "タイトルなどを非表示" : "タイトルなどを表示"
     }
 
-    private func sortMenu(expanded: Bool) -> some View {
+    private var isDefaultSort: Bool {
+        sortOption == .addedDate && !isAscending
+    }
+
+    @ViewBuilder
+    var body: some View {
+        HStack(alignment: .center, spacing: 8) {
+            layoutSegmentControl()
+            sortMenuPill()
+            imageVisibilityControlPill()
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+    }
+
+    private func layoutSegmentControl() -> some View {
+        HStack(spacing: 2) {
+            segmentButton(
+                selected: homeEntryLayout == .list,
+                icon: "list.bullet",
+                action: { homeEntryLayout = .list }
+            )
+            segmentButton(
+                selected: homeEntryLayout == .thumbnailGrid,
+                icon: "square.grid.2x2",
+                action: { homeEntryLayout = .thumbnailGrid }
+            )
+        }
+        .frame(width: 76, height: 34)
+        .background(AppPalette.surfaceSoft, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .stroke(AppPalette.outline, lineWidth: 0.5)
+        )
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("表示方法")
+        .accessibilityValue(homeEntryLayout == .list ? "一覧" : "2列サムネイル")
+        .accessibilityHint("タップして一覧と2列表示を切り替えます")
+        .accessibilityIdentifier("home_display_method")
+    }
+
+    private func segmentButton(
+        selected: Bool,
+        icon: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(selected ? AppPalette.background : AppPalette.textMuted)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(
+                    selected ? AppPalette.textPrimary : Color.clear,
+                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                )
+        }
+        .buttonStyle(.plain)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .contentShape(Rectangle())
+    }
+
+    private func sortMenuPill() -> some View {
         Menu {
             Section("並び替え") {
                 Picker("項目", selection: $sortOption) {
@@ -2003,37 +2113,30 @@ struct MainEntryListControlRow: View {
                 .accessibilityIdentifier("home_sort_direction")
             }
         } label: {
-            controlLabel(
-                title: sortOption.label,
-                icon: "arrow.up.arrow.down",
-                trailingIcon: "chevron.down",
-                expanded: expanded
-            )
+            HStack(spacing: 4) {
+                Image(systemName: "arrow.up.arrow.down")
+                    .font(.system(size: 13, weight: .semibold))
+                Text(sortOption.label)
+                    .font(.system(size: 13, weight: .medium))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.65)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 10, weight: .semibold))
+            }
+            .foregroundStyle(isDefaultSort ? AppPalette.textSecondary : AppPalette.primary)
+            .padding(.horizontal, 10)
+            .frame(height: 34)
+            .background(isDefaultSort ? Color.clear : AppPalette.selectedSurface, in: Capsule())
+            .overlay(Capsule().stroke(AppPalette.outline, lineWidth: 0.5))
+            .contentShape(Capsule())
         }
+        .frame(minHeight: 44)
         .accessibilityLabel("並び替え")
         .accessibilityValue("\(sortOption.label)、\(sortDirectionTitle)")
         .accessibilityIdentifier("home_sort_menu")
     }
 
-    private func displayMethodControl(expanded: Bool) -> some View {
-        Button {
-            homeEntryLayout = homeEntryLayout == .list ? .thumbnailGrid : .list
-        } label: {
-            controlLabel(
-                title: "表示方法",
-                icon: homeEntryLayout == .list ? "list.bullet" : "square.grid.2x2",
-                emphasized: true,
-                expanded: expanded
-            )
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("表示方法")
-        .accessibilityValue(homeEntryLayout == .list ? "一覧" : "2列サムネイル")
-        .accessibilityHint("タップして一覧と2列表示を切り替えます")
-        .accessibilityIdentifier("home_display_method")
-    }
-
-    private func imageVisibilityControl(expanded: Bool) -> some View {
+    private func imageVisibilityControlPill() -> some View {
         Button {
             if homeEntryLayout == .list {
                 displayMode = displayMode == .rich ? .compact : .rich
@@ -2041,44 +2144,128 @@ struct MainEntryListControlRow: View {
                 gridInfoVisible.toggle()
             }
         } label: {
-            controlLabel(
-                title: visibilityIsOn ? "表示" : "非表示",
-                icon: visibilityIsOn ? "eye" : "eye.slash",
-                expanded: expanded
-            )
+            HStack(spacing: 4) {
+                Image(systemName: visibilityIsOn ? "eye" : "eye.slash")
+                    .font(.system(size: 13, weight: .semibold))
+                    .frame(width: 16)
+                Text(visibilityIsOn ? "表示" : "非表示")
+                    .font(.system(size: 13, weight: .medium))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.65)
+            }
+            .foregroundStyle(visibilityIsOn ? AppPalette.primary : AppPalette.textSecondary)
+            .padding(.horizontal, 10)
+            .frame(height: 34)
+            .background(visibilityIsOn ? AppPalette.selectedSurface : Color.clear, in: Capsule())
+            .overlay(Capsule().stroke(AppPalette.outline, lineWidth: 0.5))
+            .contentShape(Capsule())
         }
+        .frame(minHeight: 44)
         .buttonStyle(.plain)
         .accessibilityLabel(visibilityActionLabel)
         .accessibilityValue(visibilityIsOn ? "表示中" : "非表示")
         .accessibilityHint(homeEntryLayout == .list ? "タップして画像表示を切り替えます" : "タップしてタイトルなどの表示を切り替えます")
         .accessibilityIdentifier("home_image_visibility")
     }
+}
 
-    private func controlLabel(
-        title: String,
-        icon: String,
-        trailingIcon: String? = nil,
-        emphasized: Bool = false,
-        expanded: Bool
-    ) -> some View {
-        HStack(spacing: 7) {
-            Image(systemName: icon)
-                .font(.system(.caption, design: .rounded).weight(.semibold))
-            Text(title)
-                .font(.system(.caption, design: .rounded).weight(.semibold))
-                .lineLimit(1)
-                .minimumScaleFactor(0.65)
-            if let trailingIcon {
-                Image(systemName: trailingIcon)
-                    .font(.system(size: 10, weight: .semibold))
+/// 項目6: ホームの静的スマートフィルタ行。MainEntryListControlRow の直下に置き、
+/// 同じカプセルのデザイン言語（Capsule / 高さ34 / outline 0.5 / selectedSurface）に合わせる。
+struct HomeSmartFilterRow: View {
+    let smartFilter: HomeSmartFilterKind?
+    let domainFilter: String?
+    let availableDomains: [String]
+    let onSelectSmartFilter: (HomeSmartFilterKind) -> Void
+    let onSelectDomain: (String?) -> Void
+
+    @State private var isDomainMenuOpen = false
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(HomeSmartFilterKind.allCases) { kind in
+                    smartFilterPill(
+                        label: kind.label,
+                        isSelected: smartFilter == kind,
+                        accessibilityLabel: kind.label,
+                        accessibilityValue: smartFilter == kind ? "適用中" : "未適用"
+                    ) {
+                        onSelectSmartFilter(kind)
+                    }
+                }
+                domainPill
+            }
+            .padding(.horizontal, 14)
+        }
+        .frame(minHeight: 44)
+        .accessibilityIdentifier("home_smart_filters")
+    }
+
+    private var domainPill: some View {
+        Group {
+            if let domain = domainFilter {
+                smartFilterPill(
+                    label: "ドメイン: \(domain)",
+                    isSelected: true,
+                    accessibilityLabel: "ドメイン別",
+                    accessibilityValue: domain
+                ) {
+                    onSelectDomain(nil)
+                }
+            } else if !availableDomains.isEmpty {
+                Menu {
+                    ForEach(availableDomains, id: \.self) { domain in
+                        Button(domain) {
+                            onSelectDomain(domain)
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text("ドメイン別")
+                            .font(.system(size: 13, weight: .medium))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.65)
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 10, weight: .semibold))
+                    }
+                    .foregroundStyle(AppPalette.textSecondary)
+                    .padding(.horizontal, 10)
+                    .frame(height: 34)
+                    .background(Color.clear, in: Capsule())
+                    .overlay(Capsule().stroke(AppPalette.outline, lineWidth: 0.5))
+                    .contentShape(Capsule())
+                }
+                .accessibilityLabel("ドメイン別")
+                .accessibilityHint("ドメインを選んで絞り込みます")
+                .accessibilityIdentifier("home_smart_filter_domain_menu")
             }
         }
-        .foregroundStyle(emphasized ? Color.white : AppPalette.textSecondary)
-        .padding(.horizontal, 10)
-        .frame(maxWidth: expanded ? .infinity : nil, minHeight: 44, alignment: .center)
-        .background(emphasized ? AppPalette.primaryStrong : AppPalette.surfaceSoft, in: Capsule())
-        .contentShape(Capsule())
-        .fixedSize(horizontal: !expanded, vertical: false)
+    }
+
+    private func smartFilterPill(
+        label: String,
+        isSelected: Bool,
+        accessibilityLabel: String,
+        accessibilityValue: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Text(label)
+                .font(.system(size: 13, weight: .medium))
+                .lineLimit(1)
+                .minimumScaleFactor(0.65)
+                .foregroundStyle(isSelected ? AppPalette.primary : AppPalette.textSecondary)
+                .padding(.horizontal, 10)
+                .frame(height: 34)
+                .background(isSelected ? AppPalette.selectedSurface : Color.clear, in: Capsule())
+                .overlay(Capsule().stroke(AppPalette.outline, lineWidth: 0.5))
+                .contentShape(Capsule())
+        }
+        .frame(minHeight: 44)
+        .buttonStyle(.plain)
+        .accessibilityLabel(accessibilityLabel)
+        .accessibilityValue(accessibilityValue)
+        .accessibilityHint("タップして絞り込みを切り替えます")
     }
 }
 

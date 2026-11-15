@@ -49,6 +49,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -200,6 +201,7 @@ import jp.mimac.urlsaver.data.VideoDownloadEntity
 import jp.mimac.urlsaver.domain.DetailEffect
 import jp.mimac.urlsaver.domain.HomeEntryDisplayPreferences
 import jp.mimac.urlsaver.domain.HomeEntryLayout
+import jp.mimac.urlsaver.domain.HomeStaticFilter
 import jp.mimac.urlsaver.domain.EntryListSortKey
 import jp.mimac.urlsaver.domain.EntryListSortOrder
 import jp.mimac.urlsaver.domain.EntryCardDisplayMode
@@ -771,6 +773,8 @@ private fun MainScreen(
     val entryCardDisplayMode by viewModel.entryCardDisplayMode.collectAsStateWithLifecycle()
     val listSortOrder by viewModel.listSortOrder.collectAsStateWithLifecycle()
     val homeDisplayPreferences by viewModel.homeDisplayPreferences.collectAsStateWithLifecycle()
+    val homeStaticFilter by viewModel.homeStaticFilter.collectAsStateWithLifecycle()
+    val homeDomainFilter by viewModel.homeDomainFilter.collectAsStateWithLifecycle()
     val manualInputState by viewModel.manualInputState.collectAsStateWithLifecycle()
     val tagColorStore = context.appContainer().tagColorStore
     val tagColorChoices by tagColorStore.observeChoices().collectAsStateWithLifecycle(emptyMap())
@@ -893,12 +897,35 @@ private fun MainScreen(
             databaseMatchedEntryIds = databaseSearchMatchIds,
         )
     }
-    val displayedUiState = remember(uiState, searchQueryLocal, selectedMainLocalTagId, searchFilteredEntries) {
-        if (searchQueryLocal.isBlank() && selectedMainLocalTagId == null) {
+    // 静的スマートフィルタ適用（項目6）: タグなし / 最近7日 / メモあり / ドメイン別
+    val smartFilteredEntries = remember(
+        searchFilteredEntries,
+        localTagEntryRefs,
+        homeStaticFilter,
+        homeDomainFilter,
+    ) {
+        applyHomeSmartFilters(
+            entries = searchFilteredEntries,
+            localTagEntryRefs = localTagEntryRefs,
+            staticFilter = homeStaticFilter,
+            domainFilter = homeDomainFilter,
+        )
+    }
+    val smartFilterActive = homeStaticFilter != null || homeDomainFilter != null
+    val displayedUiState = remember(uiState, searchQueryLocal, selectedMainLocalTagId, smartFilteredEntries, smartFilterActive) {
+        if (searchQueryLocal.isBlank() && selectedMainLocalTagId == null && !smartFilterActive) {
             uiState
         } else {
-            uiState.copy(entries = searchFilteredEntries, scopeCount = searchFilteredEntries.size)
+            uiState.copy(entries = smartFilteredEntries, scopeCount = smartFilteredEntries.size)
         }
+    }
+    val availableHomeDomains = remember(uiState.entries) {
+        uiState.entries
+            .map { it.normalizedHost }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .sorted()
+            .take(30)
     }
 
     var showPrivacyDialog by remember { mutableStateOf(false) }
@@ -2075,11 +2102,16 @@ private fun MainScreen(
                         entryCardDisplayMode = entryCardDisplayMode,
                         listSortOrder = listSortOrder,
                         homeDisplayPreferences = homeDisplayPreferences,
+                        homeStaticFilter = homeStaticFilter,
+                        homeDomainFilter = homeDomainFilter,
+                        availableDomains = availableHomeDomains,
                         onToggleHomeLayout = viewModel::toggleHomeLayout,
                         onToggleGridInfo = viewModel::toggleHomeGridInfo,
                         onSetListSortKey = viewModel::setListSortKey,
                         onToggleListSortDirection = viewModel::toggleListSortDirection,
                         onToggleImages = viewModel::toggleEntryCardDisplayMode,
+                        onSelectHomeStaticFilter = viewModel::selectHomeStaticFilter,
+                        onSelectHomeDomainFilter = viewModel::selectHomeDomainFilter,
                         mainListState = mainListState,
                         mainGridState = mainGridState,
                         onSelectService = {
@@ -3264,41 +3296,70 @@ private fun HomeListControls(
     var menuOpen by remember { mutableStateOf(false) }
     val isGrid = homeDisplayPreferences.layout == HomeEntryLayout.THUMBNAILS
     val eyeOpen = if (isGrid) homeDisplayPreferences.gridShowsInfo else mode == EntryCardDisplayMode.RICH
+    val isDefaultSort = order.key == EntryListSortKey.ADDED_DATE && !order.ascending
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp)
+            .padding(horizontal = 16.dp, vertical = 8.dp)
             .testTag("home_list_controls"),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Box(modifier = Modifier.weight(1f).height(48.dp)) {
-            TextButton(
-                onClick = { menuOpen = true },
-                modifier = Modifier.fillMaxSize().testTag("home_sort_key"),
-                shape = CircleShape,
-                colors = ButtonDefaults.textButtonColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                ),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp, vertical = 4.dp),
+        // 表示方法セグメント（左）
+        LayoutSegmentControl(
+            isGrid = isGrid,
+            onLayout = onLayout,
+            modifier = Modifier.testTag("home_display_method"),
+        )
+
+        // 並び替えピル（中央）
+        Box(
+            modifier = Modifier
+                .height(48.dp)
+                .wrapContentWidth()
+                .testTag("home_sort_key"),
+            contentAlignment = Alignment.Center,
+        ) {
+            val sortContainerColor = if (isDefaultSort) Color.Transparent else OrbitTokens.primarySoftSurface
+            val sortContentColor = if (isDefaultSort) OrbitTokens.textMutedStrong else OrbitTokens.primary
+            Box(
+                modifier = Modifier
+                    .height(34.dp)
+                    .border(BorderStroke(1.dp, OrbitTokens.outline), RoundedCornerShape(17.dp))
+                    .background(sortContainerColor, RoundedCornerShape(17.dp))
+                    .clip(RoundedCornerShape(17.dp))
+                    .clickable { menuOpen = true }
+                    .padding(horizontal = 12.dp),
+                contentAlignment = Alignment.Center,
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Center,
                 ) {
-                    Icon(Icons.Outlined.SwapVert, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(3.dp))
+                    Icon(
+                        imageVector = Icons.Outlined.SwapVert,
+                        contentDescription = null,
+                        tint = sortContentColor,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(4.dp))
                     Text(
                         text = if (order.key == EntryListSortKey.ADDED_DATE) "追加日" else "タイトル",
-                        style = MaterialTheme.typography.labelSmall,
+                        color = sortContentColor,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
                         maxLines = 1,
                         softWrap = false,
                         overflow = TextOverflow.Clip,
                     )
-                    Spacer(Modifier.width(2.dp))
-                    Icon(Icons.Outlined.ExpandMore, contentDescription = null, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Icon(
+                        imageVector = Icons.Outlined.ExpandMore,
+                        contentDescription = null,
+                        tint = sortContentColor,
+                        modifier = Modifier.size(14.dp),
+                    )
                 }
             }
             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
@@ -3336,70 +3397,206 @@ private fun HomeListControls(
                 }
             }
         }
-        TextButton(
-            onClick = onLayout,
+
+        // 表示/非表示ピル（右）
+        Box(
             modifier = Modifier
-                .weight(1f)
                 .height(48.dp)
-                .testTag("home_display_method")
-                .semantics {
-                    contentDescription = if (isGrid) {
-                        "表示方法:サムネイル、一覧へ切り替える"
+                .wrapContentWidth()
+                .testTag("home_image_visibility")
+                .semantics(mergeDescendants = true) {
+                    this.contentDescription = if (isGrid) {
+                        if (eyeOpen) "タイトルなどを非表示にする" else "タイトルなどを表示する"
                     } else {
-                        "表示方法:一覧、サムネイルへ切り替える"
+                        if (eyeOpen) "画像を非表示にする" else "画像を表示する"
                     }
                 },
-            shape = CircleShape,
-            colors = ButtonDefaults.textButtonColors(
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
-            ),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp, vertical = 4.dp),
+            contentAlignment = Alignment.Center,
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center,
+            val visibilityContainerColor = if (eyeOpen) OrbitTokens.primarySoftSurface else Color.Transparent
+            val visibilityContentColor = if (eyeOpen) OrbitTokens.primary else OrbitTokens.textMutedStrong
+            Box(
+                modifier = Modifier
+                    .height(34.dp)
+                    .border(BorderStroke(1.dp, OrbitTokens.outline), RoundedCornerShape(17.dp))
+                    .background(visibilityContainerColor, RoundedCornerShape(17.dp))
+                    .clip(RoundedCornerShape(17.dp))
+                    .clickable { if (isGrid) onGridInfo() else onImages() }
+                    .padding(horizontal = 12.dp),
+                contentAlignment = Alignment.Center,
             ) {
-                Icon(
-                    imageVector = if (isGrid) Icons.Outlined.GridView else Icons.AutoMirrored.Outlined.ViewList,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp),
-                )
-                Spacer(Modifier.width(4.dp))
-                Text("表示方法", style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    Icon(
+                        imageVector = if (eyeOpen) Icons.Outlined.Visibility else Icons.Outlined.VisibilityOff,
+                        contentDescription = null,
+                        tint = visibilityContentColor,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = if (eyeOpen) "表示" else "非表示",
+                        color = visibilityContentColor,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Clip,
+                    )
+                }
             }
         }
-        TextButton(
-            onClick = if (isGrid) onGridInfo else onImages,
+
+        Spacer(modifier = Modifier.weight(1f))
+    }
+}
+
+@Composable
+private fun HomeSmartFilterRow(
+    selectedFilter: HomeStaticFilter?,
+    selectedDomain: String?,
+    availableDomains: List<String>,
+    onSelectFilter: (HomeStaticFilter) -> Unit,
+    onSelectDomain: (String) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 10.dp, vertical = 0.dp)
+            .horizontalScroll(rememberScrollState())
+            .testTag("home_smart_filters"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        HomeStaticFilter.entries.forEach { filter ->
+            HomeSmartFilterPill(
+                label = filter.label,
+                selected = selectedFilter == filter,
+                onClick = { onSelectFilter(filter) },
+            )
+        }
+        if (selectedDomain != null) {
+            HomeSmartFilterPill(
+                label = "ドメイン: $selectedDomain",
+                selected = true,
+                onClick = { onSelectDomain(selectedDomain) },
+            )
+        } else if (availableDomains.isNotEmpty()) {
+            var menuOpen by remember { mutableStateOf(false) }
+            Box {
+                HomeSmartFilterPill(
+                    label = "ドメイン別",
+                    selected = false,
+                    onClick = { menuOpen = true },
+                )
+                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    availableDomains.forEach { domain ->
+                        DropdownMenuItem(
+                            text = { Text(domain) },
+                            onClick = {
+                                onSelectDomain(domain)
+                                menuOpen = false
+                            },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeSmartFilterPill(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val containerColor = if (selected) OrbitTokens.primarySoftSurface else Color.Transparent
+    val contentColor = if (selected) OrbitTokens.primary else OrbitTokens.textMutedStrong
+    Box(
+        modifier = Modifier
+            .height(32.dp)
+            .border(BorderStroke(1.dp, OrbitTokens.outline), RoundedCornerShape(16.dp))
+            .background(containerColor, RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp)
+            .testTag("home_smart_filter_pill"),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            color = contentColor,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Clip,
+        )
+    }
+}
+
+@Composable
+private fun LayoutSegmentControl(
+    isGrid: Boolean,
+    onLayout: () -> Unit,
+    modifier: Modifier = Modifier,
+) {    Box(
+        modifier = modifier
+            .height(48.dp)
+            .width(92.dp)
+            .semantics(mergeDescendants = true) {
+                this.contentDescription = if (isGrid) {
+                    "表示方法:2列サムネイル、一覧へ切り替える"
+                } else {
+                    "表示方法:一覧、2列サムネイルへ切り替える"
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(
             modifier = Modifier
-                .weight(1f)
-                .height(48.dp)
-                .testTag("home_image_visibility")
-                .semantics {
-                    contentDescription = if (isGrid) {
-                        if (eyeOpen) "タイトルなどを非表示にする" else "タイトルなどを表示する"
-                    } else if (eyeOpen) "画像を非表示にする" else "画像を表示する"
-                },
-            shape = CircleShape,
-            colors = ButtonDefaults.textButtonColors(
-                containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-            ),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp, vertical = 4.dp),
+                .height(34.dp)
+                .width(76.dp)
+                .background(OrbitTokens.panelSoft, RoundedCornerShape(10.dp))
+                .padding(2.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center,
+            val listSelected = !isGrid
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (listSelected) OrbitTokens.textPrimary else Color.Transparent)
+                    .clickable(onClick = onLayout),
+                contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    imageVector = if (eyeOpen) Icons.Outlined.Visibility else Icons.Outlined.VisibilityOff,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp),
+                    imageVector = Icons.AutoMirrored.Outlined.ViewList,
+                    contentDescription = "一覧表示",
+                    tint = if (listSelected) OrbitTokens.background else OrbitTokens.textMuted,
+                    modifier = Modifier.size(18.dp),
                 )
-                Spacer(Modifier.width(4.dp))
-                Text(if (eyeOpen) "表示" else "非表示", style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false)
+            }
+            val gridSelected = isGrid
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (gridSelected) OrbitTokens.textPrimary else Color.Transparent)
+                    .clickable(onClick = onLayout),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.GridView,
+                    contentDescription = "2列サムネイル表示",
+                    tint = if (gridSelected) OrbitTokens.background else OrbitTokens.textMuted,
+                    modifier = Modifier.size(18.dp),
+                )
             }
         }
     }
@@ -3423,11 +3620,16 @@ private fun MainListContent(
     entryCardDisplayMode: EntryCardDisplayMode,
     listSortOrder: jp.mimac.urlsaver.domain.EntryListSortOrder,
     homeDisplayPreferences: HomeEntryDisplayPreferences,
+    homeStaticFilter: HomeStaticFilter?,
+    homeDomainFilter: String?,
+    availableDomains: List<String>,
     onToggleHomeLayout: () -> Unit,
     onToggleGridInfo: () -> Unit,
     onSetListSortKey: (jp.mimac.urlsaver.domain.EntryListSortKey) -> Unit,
     onToggleListSortDirection: () -> Unit,
     onToggleImages: () -> Unit,
+    onSelectHomeStaticFilter: (HomeStaticFilter) -> Unit,
+    onSelectHomeDomainFilter: (String) -> Unit,
     mainListState: androidx.compose.foundation.lazy.LazyListState,
     mainGridState: androidx.compose.foundation.lazy.grid.LazyGridState,
     onSelectService: (ServiceType) -> Unit,
@@ -3491,6 +3693,15 @@ private fun MainListContent(
             onLayout = onToggleHomeLayout,
             onGridInfo = onToggleGridInfo,
         )
+        if (homeStaticFilter != null || homeDomainFilter != null || availableDomains.isNotEmpty()) {
+            HomeSmartFilterRow(
+                selectedFilter = homeStaticFilter,
+                selectedDomain = homeDomainFilter,
+                availableDomains = availableDomains,
+                onSelectFilter = onSelectHomeStaticFilter,
+                onSelectDomain = onSelectHomeDomainFilter,
+            )
+        }
         if (onOpenGroups != null) {
             Row(
                 modifier = Modifier
@@ -8438,6 +8649,29 @@ fun filterEntriesBySearch(
             entry.normalizedHost.lowercase().contains(normalizedQuery) ||
             filterLabelForService(entry.serviceType).lowercase().contains(normalizedQuery) ||
             entryTagNames.any { it.contains(normalizedQuery) }
+    }
+}
+
+/**
+ * 項目6: 静的スマートフィルタ（タグなし / 最近7日 / メモあり / ドメイン別）。
+ * 静的フィルタとドメインは排他。どちらも未選択ならそのまま返す。
+ */
+internal fun applyHomeSmartFilters(
+    entries: List<UrlEntryEntity>,
+    localTagEntryRefs: List<LocalTagEntryRef>,
+    staticFilter: HomeStaticFilter?,
+    domainFilter: String?,
+): List<UrlEntryEntity> {
+    if (staticFilter == null && domainFilter == null) return entries
+    val taggedEntryIds = localTagEntryRefs.mapTo(mutableSetOf()) { it.entryId }
+    val sevenDaysAgoMillis = System.currentTimeMillis() - 7L * 24L * 60L * 60L * 1_000L
+    return entries.filter { entry ->
+        when (staticFilter) {
+            HomeStaticFilter.UNTAGGED -> entry.id !in taggedEntryIds
+            HomeStaticFilter.RECENT_7_DAYS -> entry.createdAt >= sevenDaysAgoMillis
+            HomeStaticFilter.WITH_MEMO -> entry.memo.isNotBlank()
+            null -> true
+        } && (domainFilter == null || entry.normalizedHost == domainFilter)
     }
 }
 
