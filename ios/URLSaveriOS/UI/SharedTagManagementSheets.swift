@@ -190,6 +190,10 @@ struct SharedTagDetailSheet: View {
         members = model.loadMembersForSharedTag(remoteTagID: remoteTagID)
     }
 
+    private func triggerSync() async {
+        await syncAndReload(showSuccessNotice: true)
+    }
+
     private func syncAndReload(showSuccessNotice: Bool = true) async {
         guard !isSyncing else { return }
         reload()
@@ -342,19 +346,47 @@ struct SharedTagDetailSheet: View {
     }
 
     @ViewBuilder
-    private func syncedTagInfo(for _: SharedTagSummary) -> some View {
-        if let syncNotice, syncNotice != "更新しました",
-           syncNotice != "同期できませんでした。前回同期した内容を表示しています。", !syncNotice.isEmpty {
-            Text(syncNotice)
-                .font(.callout)
-                .foregroundStyle(AppPalette.warning)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        if let inviteNotice, !inviteNotice.isEmpty {
-            Text(inviteNotice)
-                .font(.callout)
-                .foregroundStyle(AppPalette.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
+    private func syncedTagInfo(for tag: SharedTagSummary) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let syncNotice, syncNotice != "更新しました",
+               syncNotice != "同期できませんでした。前回同期した内容を表示しています。", !syncNotice.isEmpty {
+                Text(syncNotice)
+                    .font(.callout)
+                    .foregroundStyle(AppPalette.warning)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let inviteNotice, !inviteNotice.isEmpty {
+                Text(inviteNotice)
+                    .font(.callout)
+                    .foregroundStyle(AppPalette.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: 8) {
+                if let lastSynced = tag.lastSyncedAt {
+                    Text("最終同期: \(formatSyncedDate(lastSynced))")
+                        .font(.caption)
+                        .foregroundStyle(AppPalette.textSecondary)
+                } else {
+                    Text("同期記録なし")
+                        .font(.caption)
+                        .foregroundStyle(AppPalette.textSecondary)
+                }
+                Spacer()
+                if !isSyncing {
+                    Button {
+                        Task { await triggerSync() }
+                    } label: {
+                        Label("再同期", systemImage: "arrow.clockwise")
+                            .font(.caption)
+                            .foregroundStyle(AppPalette.primaryStrong)
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    ProgressView()
+                        .scaleEffect(0.6)
+                        .tint(AppPalette.primaryStrong)
+                }
+            }
         }
     }
 
@@ -670,6 +702,14 @@ private struct SharedTagNotFoundState: View {
         }
         .frame(maxWidth: 320)
     }
+}
+
+private func formatSyncedDate(_ date: Date) -> String {
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "ja_JP")
+    formatter.dateStyle = .short
+    formatter.timeStyle = .short
+    return formatter.string(from: date)
 }
 
 private func memberLabel(_ member: SharedTagMemberSummary) -> String {
