@@ -14,7 +14,7 @@
             buildForAnalyzing = "YES">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "BD014411A74780156AF88D5E"
+               BlueprintIdentifier = "9EAADABF85AA6AAA9A04D629"
                BuildableName = "URLSaveriOS.app"
                BlueprintName = "URLSaveriOS"
                ReferencedContainer = "container:URLSaveriOS.xcodeproj">
@@ -28,7 +28,7 @@
             buildForAnalyzing = "NO">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "1A9102D689060139716CAE76"
+               BlueprintIdentifier = "F379925287037BF7A389C2A3"
                BuildableName = "URLSaveriOSTests.xctest"
                BlueprintName = "URLSaveriOSTests"
                ReferencedContainer = "container:URLSaveriOS.xcodeproj">
@@ -44,7 +44,7 @@
       <MacroExpansion>
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "BD014411A74780156AF88D5E"
+            BlueprintIdentifier = "9EAADABF85AA6AAA9A04D629"
             BuildableName = "URLSaveriOS.app"
             BlueprintName = "URLSaveriOS"
             ReferencedContainer = "container:URLSaveriOS.xcodeproj">
@@ -55,7 +55,7 @@
             skipped = "NO">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "1A9102D689060139716CAE76"
+               BlueprintIdentifier = "F379925287037BF7A389C2A3"
                BuildableName = "URLSaveriOSTests.xctest"
                BlueprintName = "URLSaveriOSTests"
                ReferencedContainer = "container:URLSaveriOS.xcodeproj">
@@ -77,7 +77,7 @@
          runnableDebuggingMode = "0">
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "BD014411A74780156AF88D5E"
+            BlueprintIdentifier = "9EAADABF85AA6AAA9A04D629"
             BuildableName = "URLSaveriOS.app"
             BlueprintName = "URLSaveriOS"
             ReferencedContainer = "container:URLSaveriOS.xcodeproj">
@@ -94,7 +94,7 @@
          runnableDebuggingMode = "0">
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "BD014411A74780156AF88D5E"
+            BlueprintIdentifier = "9EAADABF85AA6AAA9A04D629"
             BuildableName = "URLSaveriOS.app"
             BlueprintName = "URLSaveriOS"
             ReferencedContainer = "container:URLSaveriOS.xcodeproj">
