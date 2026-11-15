@@ -74,6 +74,7 @@ import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ViewList
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.NavigateNext
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.Check
@@ -145,6 +146,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.BlendMode
@@ -1730,14 +1732,87 @@ private fun MainScreen(
     }
 
     if (showAiProviderChooser) {
-        AiProviderChooserDialog(
-            onDismiss = { showAiProviderChooser = false },
-            onSelect = { provider ->
-                selectedAiProvider = provider
-                showAiProviderChooser = false
-                showChatGptSheet = true
-            },
-        )
+        ModalBottomSheet(
+            onDismissRequest = { showAiProviderChooser = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            dragHandle = { ExportSheetDragHandle() },
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 12.dp, horizontal = 16.dp)
+                    .padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = "AIを選ぶ",
+                    modifier = Modifier.padding(vertical = 8.dp),
+                    style = MaterialTheme.typography.titleLarge,
+                )
+                AiHandoffProvider.entries.forEach { provider ->
+                    Surface(
+                        onClick = {
+                            selectedAiProvider = provider
+                            showAiProviderChooser = false
+                            showChatGptSheet = true
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        color = Color.Transparent,
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 56.dp)
+                                .padding(horizontal = 8.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .then(
+                                        if (provider == AiHandoffProvider.CHAT_GPT) {
+                                            Modifier.background(
+                                                color = Color(0xFF202124),
+                                                shape = RoundedCornerShape(8.dp),
+                                            )
+                                        } else {
+                                            Modifier
+                                        },
+                                    ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Image(
+                                    painter = painterResource(provider.iconResource),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(28.dp),
+                                )
+                            }
+                            Text(
+                                text = provider.displayName,
+                                modifier = Modifier.weight(1f),
+                                textAlign = TextAlign.Start,
+                                style = MaterialTheme.typography.titleMedium,
+                            )
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Outlined.NavigateNext,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(28.dp),
+                            )
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                TextButton(
+                    onClick = { showAiProviderChooser = false },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("キャンセル", style = MaterialTheme.typography.labelLarge)
+                }
+            }
+        }
     }
 
     if (showProfileSheet) {

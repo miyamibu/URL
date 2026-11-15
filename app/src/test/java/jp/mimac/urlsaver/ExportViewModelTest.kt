@@ -2,6 +2,7 @@ package jp.mimac.urlsaver
 
 import jp.mimac.urlsaver.data.ChatGptExportPreview
 import jp.mimac.urlsaver.data.ChatGptExportPreviewEntry
+import jp.mimac.urlsaver.data.ChatGptExportFormat
 import jp.mimac.urlsaver.data.ExportOutputFormat
 import jp.mimac.urlsaver.data.ExportRepository
 import jp.mimac.urlsaver.data.ExportRequest
@@ -177,6 +178,196 @@ class ExportViewModelTest {
     }
 
     @Test
+    fun chatGptEntryExclusion_updatesEffectiveTargetCountAndInvalidatesPreparedArchive() = runTest {
+        var prepareCallCount = 0
+        val repository = FakeExportRepository(
+            previews = mapOf(setOf(1L) to preview("snapshot-one", setOf(1L))),
+            prepareBlock = { _, _ ->
+                prepareCallCount += 1
+                archive("prepared-$prepareCallCount.zip", "snapshot-one")
+            },
+        )
+        val viewModel = ExportViewModel(repository)
+        viewModel.toggleChatGptTagSelection(1L)
+        advanceUntilIdle()
+        viewModel.requestCurrentPreviewSend()
+        advanceUntilIdle()
+        assertTrue(viewModel.chatGptUiState.value.preparedArchive != null)
+        assertEquals(1, prepareCallCount)
+
+        val targetPublicSafeId = viewModel.chatGptUiState.value.preview?.entries?.single()?.publicSafeId
+        requireNotNull(targetPublicSafeId)
+        viewModel.toggleChatGptEntryExclusion(targetPublicSafeId)
+        advanceUntilIdle()
+
+        val state = viewModel.chatGptUiState.value
+        assertNull(state.preparedArchive)
+        assertEquals(setOf(targetPublicSafeId), state.excludedPublicIds)
+
+        // すべての項目のチェックが外れた状態では送信を拒否する（prepareを呼ばない）
+        viewModel.requestChatGptSend(
+            displayedTagIds = state.selectedTagIds,
+            displayedSnapshotToken = state.preview?.snapshotToken.orEmpty(),
+            displayedTargetCount = 0,
+            displayedExcludedCount = 1,
+        )
+        advanceUntilIdle()
+        assertTrue(
+            viewModel.chatGptUiState.value.archiveError.orEmpty().contains("対象が変わりました"),
+        )
+        assertEquals(1, prepareCallCount)
+    }
+
+    @Test
+    fun chatGptIncludeArchivedToggle_refreshesPreviewWithNewSnapshot() = runTest {
+        var includeArchivedSeen: Boolean? = null
+        var previewCallCount = 0
+        val repository = FakeExportRepository(
+            previewBlock = { _ ->
+                previewCallCount += 1
+                preview("snapshot-$previewCallCount", setOf(1L))
+            },
+        )
+        // 項目7で追加した引数付きオーバーロードを記録するよう拡張
+        val recordingRepository = object : ExportRepository by repository {
+            override suspend fun loadChatGptExportPreview(
+                selectedTagIds: Set<Long>,
+                includeArchived: Boolean,
+            ): ChatGptExportPreview {
+                includeArchivedSeen = includeArchived
+                return repository.loadChatGptExportPreview(selectedTagIds)
+            }
+        }
+        val viewModel = ExportViewModel(recordingRepository)
+
+        viewModel.toggleChatGptTagSelection(1L)
+        advanceUntilIdle()
+        viewModel.setChatGptIncludeArchived(true)
+        advanceUntilIdle()
+
+        assertEquals(true, viewModel.chatGptUiState.value.includeArchived)
+        assertEquals(true, includeArchivedSeen)
+        assertEquals(2, previewCallCount)
+    }
+
+    @Test
+    fun chatGptFormatSwitch_invalidatesPreparedArchiveAndPassesFormatToRepository() = runTest {
+        var prepareCallCount = 0
+        var requestedFormat: ChatGptExportFormat? = null
+        val repository = FakeExportRepository(
+            previews = mapOf(setOf(1L) to preview("snapshot-one", setOf(1L))),
+            prepareBlock = { _, _ ->
+                prepareCallCount += 1
+                archive("prepared-$prepareCallCount.zip", "snapshot-one")
+            },
+        )
+        // 項目4: 形式引数付きオーバーロードを記録するよう拡張
+        val recordingRepository = object : ExportRepository by repository {
+            override suspend fun prepareChatGptExport(
+                selectedTagIds: Set<Long>,
+                expectedSnapshotToken: String,
+                includeArchived: Boolean,
+                excludedPublicIds: Set<String>,
+                outputFormat: ChatGptExportFormat,
+            ): PreparedExportArchive {
+                requestedFormat = outputFormat
+                return repository.prepareChatGptExport(selectedTagIds, expectedSnapshotToken)
+            }
+        }
+        val viewModel = ExportViewModel(recordingRepository)
+        viewModel.toggleChatGptTagSelection(1L)
+        advanceUntilIdle()
+        viewModel.requestCurrentPreviewSend()
+        advanceUntilIdle()
+        val firstArchive = requireNotNull(viewModel.chatGptUiState.value.preparedArchive)
+        assertEquals(ChatGptExportFormat.ZIP, requestedFormat)
+
+        // 形式を単一Markdownへ切り替えると準備済みアーカイブは無効化される
+        viewModel.selectChatGptFormat(ChatGptExportFormat.SINGLE_MARKDOWN)
+        advanceUntilIdle()
+        assertNull(viewModel.chatGptUiState.value.preparedArchive)
+        assertEquals(ChatGptExportFormat.SINGLE_MARKDOWN, viewModel.chatGptUiState.value.selectedFormat)
+        assertEquals(listOf(firstArchive), repository.releasedArchives)
+
+        // 送信時は表示中の形式と一致するか検証され、形式はそのままRepositoryへ渡る
+        viewModel.requestCurrentPreviewSend()
+        advanceUntilIdle()
+        assertTrue(viewModel.chatGptUiState.value.preparedArchive != null)
+        assertEquals(ChatGptExportFormat.SINGLE_MARKDOWN, requestedFormat)
+    }
+
+    @Test
+    fun chatGptSend_rejectsDisplayedFormatThatIsNoLongerCurrent() = runTest {
+        val repository = FakeExportRepository(
+            previews = mapOf(setOf(1L) to preview("snapshot-one", setOf(1L))),
+        )
+        val viewModel = ExportViewModel(repository)
+        viewModel.toggleChatGptTagSelection(1L)
+        advanceUntilIdle()
+
+        viewModel.requestChatGptSend(
+            displayedTagIds = setOf(1L),
+            displayedSnapshotToken = "snapshot-one",
+            displayedTargetCount = 1,
+            displayedFormat = ChatGptExportFormat.SINGLE_MARKDOWN,
+        )
+        advanceUntilIdle()
+
+        // 現在の形式（ZIP既定）と表示形式（単一Markdown）が食い違う場合は準備を始めない
+        assertTrue(repository.prepareRequests.isEmpty())
+        assertNull(viewModel.chatGptUiState.value.preparedArchive)
+        assertTrue(
+            viewModel.chatGptUiState.value.archiveError.orEmpty().contains("対象が変わりました"),
+        )
+    }
+
+    @Test
+    fun chatGptFullCopySelection_guardsByEntryAndCharacterThresholds() = runTest {
+        val repository = FakeExportRepository(
+            previews = mapOf(setOf(1L) to preview("snapshot-one", setOf(1L))),
+        )
+        val viewModel = ExportViewModel(repository)
+        viewModel.toggleChatGptTagSelection(1L)
+        advanceUntilIdle()
+
+        // 1件・短いJSONなら全文コピーを選べる
+        assertTrue(viewModel.isChatGptFullCopyAvailable())
+        viewModel.selectChatGptFormat(ChatGptExportFormat.FULL_COPY)
+        assertEquals(ChatGptExportFormat.FULL_COPY, viewModel.chatGptUiState.value.selectedFormat)
+        assertNull(viewModel.chatGptUiState.value.archiveError)
+
+        // 大量エントリのプレビューでは選択が拒否され、エラーが出る
+        val largePreview = ChatGptExportPreview(
+            selectedTagNames = listOf("tag-1"),
+            entries = (1..25).map { index ->
+                ChatGptExportPreviewEntry(
+                    publicSafeId = "public-$index",
+                    effectiveTitle = "Title $index",
+                    normalizedUrl = "https://example.com/$index",
+                    localTagNames = listOf("tag-1"),
+                    archiveEntryJson = "{\"publicSafeId\":\"public-$index\",\"memo\":\"${"m".repeat(1200)}\"}",
+                )
+            },
+            excludedCount = 0,
+            exclusionsByReason = emptyMap(),
+            snapshotToken = "snapshot-large",
+        )
+        val largeRepository = FakeExportRepository(
+            previewBlock = { largePreview },
+        )
+        val largeViewModel = ExportViewModel(largeRepository)
+        largeViewModel.toggleChatGptTagSelection(1L)
+        advanceUntilIdle()
+
+        assertFalse(largeViewModel.isChatGptFullCopyAvailable())
+        largeViewModel.selectChatGptFormat(ChatGptExportFormat.FULL_COPY)
+        assertEquals(ChatGptExportFormat.ZIP, largeViewModel.chatGptUiState.value.selectedFormat)
+        assertTrue(
+            largeViewModel.chatGptUiState.value.archiveError.orEmpty().contains("全文コピーは件数が少ない場合"),
+        )
+    }
+
+    @Test
     fun chatGptPreviewRetry_neverLetsOlderResponseOverwriteNewSnapshot() = runTest {
         val oldPreviewDeferred = CompletableDeferred<ChatGptExportPreview>()
         var previewCallCount = 0
@@ -302,6 +493,7 @@ class ExportViewModelTest {
             displayedTagIds = state.selectedTagIds,
             displayedSnapshotToken = preview.snapshotToken,
             displayedTargetCount = preview.entries.size,
+            displayedFormat = state.selectedFormat,
         )
     }
 

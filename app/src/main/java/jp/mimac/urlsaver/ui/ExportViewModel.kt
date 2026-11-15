@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import jp.mimac.urlsaver.data.ChatGptExportException
 import jp.mimac.urlsaver.data.ChatGptExportFailureReason
+import jp.mimac.urlsaver.data.ChatGptExportFormat
 import jp.mimac.urlsaver.data.ChatGptExportPreview
 import jp.mimac.urlsaver.data.ExportRecordStateFilter
 import jp.mimac.urlsaver.data.ExportRepository
@@ -37,6 +38,12 @@ data class ExportUiState(
     val dateToInput: String = "",
 )
 
+enum class AiPromptPreset(val label: String) {
+    SUMMARIZE("標準（要約と整理）"),
+    COMPARE("比較（複数URLの比較表）"),
+    PLAN("計画（保存URL群から行動計画）"),
+}
+
 data class ChatGptExportUiState(
     val selectedTagIds: Set<Long> = emptySet(),
     val preview: ChatGptExportPreview? = null,
@@ -46,6 +53,13 @@ data class ChatGptExportUiState(
     val isArchivePreparing: Boolean = false,
     val archiveError: String? = null,
     val archiveSuccessMessage: String? = null,
+    val selectedPreset: AiPromptPreset = AiPromptPreset.SUMMARIZE,
+    // 項目7: アーカイブ除外トグル（既定false=現行どおり自動除外）
+    val includeArchived: Boolean = false,
+    // 項目7: プレビューで個別チェックを外した項目の publicSafeId
+    val excludedPublicIds: Set<String> = emptySet(),
+    // 項目4: 書き出し形式スイッチ（既定ZIP=現行どおり）
+    val selectedFormat: ChatGptExportFormat = ChatGptExportFormat.ZIP,
 )
 
 class ExportViewModel(
@@ -176,6 +190,76 @@ class ExportViewModel(
         refreshChatGptPreview()
     }
 
+    fun selectChatGptPreset(preset: AiPromptPreset) {
+        chatGptUiStateFlow.value = chatGptUiStateFlow.value.copy(selectedPreset = preset)
+    }
+
+    /**
+     * 項目4: 書き出し形式スイッチ。切り替えで準備済みアーカイブを無効化する。
+     * 形式はアーカイブのレンダリング方法であり、対象集合（タグ選択・プレビュー・
+     * チェック外し）には影響しないためプレビューは作り直さない。
+     * FULL_COPY は件数・文字数しきい値を満たす場合のみ選択できる。
+     */
+    fun selectChatGptFormat(format: ChatGptExportFormat) {
+        if (!isChatGptFullCopyAvailable() && format == ChatGptExportFormat.FULL_COPY) {
+            chatGptUiStateFlow.value = chatGptUiStateFlow.value.copy(
+                archiveError = CHATGPT_FULL_COPY_UNAVAILABLE_MESSAGE,
+                archiveSuccessMessage = null,
+            )
+            return
+        }
+        if (chatGptUiStateFlow.value.selectedFormat == format) return
+        invalidatePreparedChatGptArchive()
+        // invalidate後の最新状態を読み直してから形式を置く（prepareの再開を許す）
+        chatGptUiStateFlow.value = chatGptUiStateFlow.value.copy(selectedFormat = format)
+    }
+
+    /**
+     * 項目4: FULL_COPY（全文コピー）の選択可否。
+     * 対象20件以下 かつ 推定30,000字以下（=1回の貼り付けで扱いやすい分量）のときのみ許可する。
+     */
+    fun isChatGptFullCopyAvailable(): Boolean {
+        val preview = chatGptUiStateFlow.value.preview ?: return false
+        val included = preview.entries
+            .filter { entry -> entry.publicSafeId !in chatGptUiStateFlow.value.excludedPublicIds }
+        return included.size <= CHATGPT_FULL_COPY_MAX_ENTRIES &&
+            included.sumOf { entry -> entry.archiveEntryJson.length } <= CHATGPT_FULL_COPY_MAX_CHARS
+    }
+
+    /**
+     * 項目4: 全文コピー完了のフィードバック。準備済みアーカイブの無効化は
+     * 呼び出し元（releasePreparedChatGptArchive）が行うため、ここでは成功メッセージのみ置く。
+     */
+    fun markChatGptFullCopyCompleted(entryCount: Int) {
+        chatGptUiStateFlow.value = chatGptUiStateFlow.value.copy(
+            archiveSuccessMessage = "${entryCount}件の全文をクリップボードにコピーしました",
+            archiveError = null,
+        )
+    }
+
+    /**
+     * 項目7: アーカイブ除外トグル。切り替えでプレビューを作り直す。
+     */
+    fun setChatGptIncludeArchived(include: Boolean) {
+        if (chatGptUiStateFlow.value.includeArchived == include) return
+        invalidatePreparedChatGptArchive()
+        chatGptUiStateFlow.value = chatGptUiStateFlow.value.copy(includeArchived = include)
+        refreshChatGptPreview()
+    }
+
+    /**
+     * 項目7: プレビューでの個別チェック外し/復帰。アーカイブの作り直しは不要だが
+     * 送信時の対象整合のため準備済みアーカイブを無効化する。
+     */
+    fun toggleChatGptEntryExclusion(publicSafeId: String) {
+        invalidatePreparedChatGptArchive()
+        val current = chatGptUiStateFlow.value
+        val next = current.excludedPublicIds.toMutableSet().apply {
+            if (!add(publicSafeId)) remove(publicSafeId)
+        }.toSet()
+        chatGptUiStateFlow.value = current.copy(excludedPublicIds = next)
+    }
+
     fun retryChatGptPreview() {
         invalidatePreparedChatGptArchive()
         refreshChatGptPreview()
@@ -185,17 +269,31 @@ class ExportViewModel(
         displayedTagIds: Set<Long>,
         displayedSnapshotToken: String,
         displayedTargetCount: Int,
+        displayedExcludedCount: Int = 0,
+        displayedFormat: ChatGptExportFormat = ChatGptExportFormat.ZIP,
     ) {
         val current = chatGptUiStateFlow.value
         if (current.isPreviewLoading || current.isArchivePreparing) return
         val preview = current.preview
+        if (preview == null || preview.entries.isEmpty()) {
+            current.preparedArchive?.let(exportRepository::releasePreparedArchive)
+            chatGptUiStateFlow.value = current.copy(
+                preparedArchive = null,
+                isArchivePreparing = false,
+                archiveError = CHATGPT_SEND_REQUIRES_CURRENT_PREVIEW_MESSAGE,
+                archiveSuccessMessage = null,
+            )
+            return
+        }
+        val effectiveTargetCount = preview.entries.count { it.publicSafeId !in current.excludedPublicIds }
         if (
             current.selectedTagIds.isEmpty() ||
-            preview == null ||
-            preview.entries.isEmpty() ||
+            effectiveTargetCount <= 0 ||
             current.selectedTagIds != displayedTagIds ||
             preview.snapshotToken != displayedSnapshotToken ||
-            preview.entries.size != displayedTargetCount
+            effectiveTargetCount != displayedTargetCount ||
+            current.excludedPublicIds.size != displayedExcludedCount ||
+            current.selectedFormat != displayedFormat
         ) {
             current.preparedArchive?.let(exportRepository::releasePreparedArchive)
             chatGptUiStateFlow.value = current.copy(
@@ -214,6 +312,9 @@ class ExportViewModel(
             selectedTagIds = current.selectedTagIds,
             snapshotToken = preview.snapshotToken,
             generationId = chatGptPrepareGeneration,
+            includeArchived = current.includeArchived,
+            excludedPublicIds = current.excludedPublicIds,
+            outputFormat = current.selectedFormat,
         )
         chatGptUiStateFlow.value = current.copy(
             preparedArchive = null,
@@ -221,12 +322,17 @@ class ExportViewModel(
             archiveError = null,
             archiveSuccessMessage = null,
         )
+        val includeArchived = current.includeArchived
+        val excludedPublicIds = current.excludedPublicIds
         val prepareJob = viewModelScope.launch(start = CoroutineStart.LAZY) {
             val runningJob = coroutineContext.job
             try {
                 val archive = exportRepository.prepareChatGptExport(
                     selectedTagIds = request.selectedTagIds,
                     expectedSnapshotToken = request.snapshotToken,
+                    includeArchived = includeArchived,
+                    excludedPublicIds = excludedPublicIds,
+                    outputFormat = request.outputFormat,
                 )
                 if (isCurrentChatGptRequest(request, runningJob)) {
                     chatGptPrepareJob = null
@@ -235,7 +341,7 @@ class ExportViewModel(
                         isArchivePreparing = false,
                         archiveError = null,
                         archiveSuccessMessage =
-                            "${archive.entryCount}件のChatGPT用ZIPを作成しました",
+                            "${archive.entryCount}件の${request.outputFormat.displayName}形式の書き出しを作成しました",
                     )
                 } else {
                     exportRepository.releasePreparedArchive(archive)
@@ -318,6 +424,7 @@ class ExportViewModel(
             chatGptUiStateFlow.value = ChatGptExportUiState()
             return
         }
+        val includeArchived = chatGptUiStateFlow.value.includeArchived
 
         chatGptUiStateFlow.value = chatGptUiStateFlow.value.copy(
             preview = null,
@@ -330,10 +437,14 @@ class ExportViewModel(
         )
         chatGptPreviewJob = viewModelScope.launch {
             try {
-                val preview = exportRepository.loadChatGptExportPreview(selectedTagIds)
+                val preview = exportRepository.loadChatGptExportPreview(
+                    selectedTagIds = selectedTagIds,
+                    includeArchived = includeArchived,
+                )
                 if (
                     chatGptPreviewGeneration == previewGeneration &&
-                    chatGptUiStateFlow.value.selectedTagIds == selectedTagIds
+                    chatGptUiStateFlow.value.selectedTagIds == selectedTagIds &&
+                    chatGptUiStateFlow.value.includeArchived == includeArchived
                 ) {
                     chatGptUiStateFlow.value = chatGptUiStateFlow.value.copy(
                         preview = preview,
@@ -346,7 +457,8 @@ class ExportViewModel(
             } catch (_: Exception) {
                 if (
                     chatGptPreviewGeneration == previewGeneration &&
-                    chatGptUiStateFlow.value.selectedTagIds == selectedTagIds
+                    chatGptUiStateFlow.value.selectedTagIds == selectedTagIds &&
+                    chatGptUiStateFlow.value.includeArchived == includeArchived
                 ) {
                     chatGptUiStateFlow.value = chatGptUiStateFlow.value.copy(
                         preview = null,
@@ -401,6 +513,9 @@ class ExportViewModel(
             chatGptPrepareJob === runningJob &&
             current.isArchivePreparing &&
             current.selectedTagIds == request.selectedTagIds &&
+            current.includeArchived == request.includeArchived &&
+            current.excludedPublicIds == request.excludedPublicIds &&
+            current.selectedFormat == request.outputFormat &&
             current.preview?.snapshotToken == request.snapshotToken
     }
 
@@ -408,6 +523,9 @@ class ExportViewModel(
         val selectedTagIds: Set<Long>,
         val snapshotToken: String,
         val generationId: Long,
+        val includeArchived: Boolean = false,
+        val excludedPublicIds: Set<String> = emptySet(),
+        val outputFormat: ChatGptExportFormat = ChatGptExportFormat.ZIP,
     )
 
     private companion object {
@@ -417,5 +535,10 @@ class ExportViewModel(
             "対象が変わりました。表示された件数をもう一度確認してください。"
         const val CHATGPT_PREPARE_FAILED_MESSAGE =
             "ChatGPT用ZIPを作成できませんでした。もう一度お試しください。"
+        // 項目4: FULL_COPY の選択しきい値（対象20件以下 かつ 推定30,000字以下）
+        const val CHATGPT_FULL_COPY_MAX_ENTRIES = 20
+        const val CHATGPT_FULL_COPY_MAX_CHARS = 30_000
+        const val CHATGPT_FULL_COPY_UNAVAILABLE_MESSAGE =
+            "全文コピーは件数が少ない場合（20件以下・推定30,000字以下）のみ使えます。ZIPまたは単一Markdownを選んでください。"
     }
 }

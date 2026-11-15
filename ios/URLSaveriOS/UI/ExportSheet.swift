@@ -2,6 +2,96 @@ import Foundation
 import SwiftUI
 import UIKit
 
+enum AIPromptPreset: String, CaseIterable, Identifiable {
+    case summarize = "summarize"
+    case compare = "compare"
+    case plan = "plan"
+
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .summarize: return "標準（要約と整理）"
+        case .compare: return "比較（複数URLの比較表）"
+        case .plan: return "計画（保存URL群から行動計画）"
+        }
+    }
+}
+
+private let chatgptPromptSummarize = """
+rinbam.zip を読み、00_README_FOR_AI.md の規則に従うこと。
+
+保存されているURL群の全体像を把握し、以下の構成で要約・整理してください。
+1. 全体の傾向（総件数、主なドメイン分布、保存内容のテーマ概観）
+2. テーマ・用途別のグループ分け（各項目には必ず item ID を付記すること）
+3. タイトル未取得やメモ不足など、確認・整理が必要な項目のリストアップ
+
+ZIP内に存在する情報のみを根拠とし、未取得のタイトルや未記載のページ内容を推測で補完しないでください。
+"""
+
+private let chatgptPromptSummarizeMarkdown = """
+このあと貼り付ける rinbam.md（単一Markdown）を読み、冒頭の「00_README_FOR_AI.md」の規則に従うこと。
+
+保存されているURL群の全体像を把握し、以下の構成で要約・整理してください。
+1. 全体の傾向（総件数、主なドメイン分布、保存内容のテーマ概観）
+2. テーマ・用途別のグループ分け（各項目には必ず item ID を付記すること）
+3. タイトル未取得やメモ不足など、確認・整理が必要な項目のリストアップ
+
+ファイル内に存在する情報のみを根拠とし、未取得のタイトルや未記載のページ内容を推測で補完しないでください。
+"""
+
+private let chatgptPromptCompare = """
+rinbam.zip を読み、00_README_FOR_AI.md の規則に従うこと。
+
+保存されている複数のURLを比較・検討しやすい形式で整理してください。
+1. 各項目を並べた比較表の作成（列：item ID / タイトル / ドメイン / 保存日時 / タグ・メモから読み取れる用途や特徴）
+2. 比較表から読み取れる共通点、相違点、および重複・類似候補の整理
+3. 目的別の使い分けや優先して確認すべき項目の提案
+
+すべての項目に必ず item ID を引用し、タイトル未取得や詳細不明の項目は推測で埋めず「未取得」「記載なし」として扱ってください。
+"""
+
+private let chatgptPromptCompareMarkdown = """
+このあと貼り付ける rinbam.md（単一Markdown）を読み、冒頭の「00_README_FOR_AI.md」の規則に従うこと。
+
+保存されている複数のURLを比較・検討しやすい形式で整理してください。
+1. 各項目を並べた比較表の作成（列：item ID / タイトル / ドメイン / 保存日時 / タグ・メモから読み取れる用途や特徴）
+2. 比較表から読み取れる共通点、相違点、および重複・類似候補の整理
+3. 目的別の使い分けや優先して確認すべき項目の提案
+
+すべての項目に必ず item ID を引用し、タイトル未取得や詳細不明の項目は推測で埋めず「未取得」「記載なし」として扱ってください。
+"""
+
+private let chatgptPromptPlan = """
+rinbam.zip を読み、00_README_FOR_AI.md の規則に従うこと。
+
+保存されているURL群を消化・活用するための実践的な行動計画を作成してください。
+1. テーマ・目的別の分類と、着手すべき優先順位（優先理由も明記）
+2. 具体的なステップに分解した行動計画（最初に確認すべき項目、調査・比較すべき項目、実行に移す項目など）
+3. 各ステップに対応する item ID の紐付けと、事前の確認事項（タイトル未取得やメモ欠損の確認など）
+
+ZIP内の情報のみに基づいて計画を組み立て、提案するすべてのアクションに該当する item ID を明記してください。
+"""
+
+private let chatgptPromptPlanMarkdown = """
+このあと貼り付ける rinbam.md（単一Markdown）を読み、冒頭の「00_README_FOR_AI.md」の規則に従うこと。
+
+保存されているURL群を消化・活用するための実践的な行動計画を作成してください。
+1. テーマ・目的別の分類と、着手すべき優先順位（優先理由も明記）
+2. 具体的なステップに分解した行動計画（最初に確認すべき項目、調査・比較すべき項目、実行に移す項目など）
+3. 各ステップに対応する item ID の紐付けと、事前の確認事項（タイトル未取得やメモ欠損の確認など）
+
+ファイル内の情報のみに基づいて計画を組み立て、提案するすべてのアクションに該当する item ID を明記してください。
+"""
+
+func promptText(for preset: AIPromptPreset, outputFormat: AIHandoffExportFormat = .zip) -> String {
+    let useMarkdownVariant = outputFormat != .zip
+    switch preset {
+    case .summarize: return useMarkdownVariant ? chatgptPromptSummarizeMarkdown : chatgptPromptSummarize
+    case .compare: return useMarkdownVariant ? chatgptPromptCompareMarkdown : chatgptPromptCompare
+    case .plan: return useMarkdownVariant ? chatgptPromptPlanMarkdown : chatgptPromptPlan
+    }
+}
+
 enum AIHandoffProvider: String, CaseIterable, Identifiable {
     case chatGPT = "ChatGPT"
     case gemini = "Gemini"
@@ -102,6 +192,8 @@ struct ExportSheet: View {
     @State private var isPreparingChatGpt = false
     @State private var errorMessage: String?
     @State private var successMessage: String?
+    // 項目4: AI共有の書き出し形式スイッチ（既定ZIP=現行どおり。対象集合は形式によらず同一）
+    @State private var chatGptSelectedFormat: AIHandoffExportFormat = .zip
     @State private var shareItems: [Any] = []
     @State private var isShowingShareSheet = false
     @State private var isSharingPreparedChatGptFile = false
@@ -117,11 +209,17 @@ struct ExportSheet: View {
     @State private var chatGptGenerationID = UUID()
     @State private var chatGptPreviewTask: Task<Void, Never>?
     @State private var chatGptPreparationTask: Task<Void, Never>?
+    @State private var selectedPromptPreset: AIPromptPreset = .summarize
+    // 項目7: アーカイブ除外トグル（既定false=現行どおり自動除外）と個別チェック外し
+    @State private var chatGptIncludeArchived = false
+    @State private var chatGptExcludedPublicSafeIDs: Set<String> = []
     @State private var chatGptFileCleanupTask: Task<Void, Never>?
     @State private var preparedChatGptFileURL: URL?
     @State private var preparedChatGptEntryCount: Int?
     @State private var preparedChatGptSnapshotToken: String?
     @State private var preparedChatGptSelectedTagIDs: Set<Int64> = []
+    // 項目7: 準備済みZIPの対象絞り込み（チェック外し）の再検証用
+    @State private var preparedChatGptExcludedPublicSafeIDs: Set<String> = []
     @State private var preparedChatGptGenerationID: UUID?
 
     init(model: URLSaverAppModel) {
@@ -365,20 +463,85 @@ struct ExportSheet: View {
 
                 if let preview = displayedPreview {
                     HStack(spacing: 12) {
-                        previewCountBadge(label: "対象", count: preview.eligibleCount, highlighted: true)
-                        previewCountBadge(label: "除外", count: preview.excludedCount, highlighted: false)
+                        previewCountBadge(label: "対象", count: preview.eligibleCount - chatGptExcludedPublicSafeIDs.count, highlighted: true)
+                        previewCountBadge(label: "除外", count: preview.excludedCount + chatGptExcludedPublicSafeIDs.count, highlighted: false)
+                    }
+                    if !preview.eligibleItems.isEmpty {
+                        // 項目4: 書き出し形式スイッチ（AI共有のみ。対象集合は形式によらず同一）
+                        VStack(alignment: .leading, spacing: 8) {
+                            sectionLabel("書き出し形式")
+                            HStack(spacing: 8) {
+                                ForEach(AIHandoffExportFormat.allCases, id: \.rawValue) { format in
+                                    chatGptFormatTile(format)
+                                }
+                            }
+                            if chatGptSelectedFormat == .fullCopy && !isChatGptFullCopyAvailable {
+                                Text("全文コピーは件数が少ない場合（20件以下・推定30,000字以下）のみ使えます")
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundStyle(AppPalette.textSecondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                        let estimatedCharacters = preview.eligibleItems
+                            .filter { !chatGptExcludedPublicSafeIDs.contains($0.id) }
+                            .reduce(0) { $0 + $1.archiveEntryJSON.utf8.count }
+                        // 項目4: サイズ目安は選択中の形式に連動させる
+                        let estimatedSizeLabel = chatGptSelectedFormat == .zip
+                            ? "推定サイズ(ZIP): \(estimatedCharacters / 1024)KB・文字数\(estimatedCharacters)字"
+                            : "推定サイズ(単一Markdown): \(estimatedCharacters / 1024)KB・文字数\(estimatedCharacters)字"
+                        Text(estimatedSizeLabel)
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(AppPalette.textSecondary)
                     }
                     if preview.eligibleItems.isEmpty {
                         Text("送れる保存リンクがありません")
                             .font(.system(size: 15, weight: .semibold))
                             .foregroundStyle(AppPalette.danger)
                     }
+                    // 項目7: アーカイブ除外トグル（既定OFF=現行どおり除外）
+                    Button {
+                        chatGptIncludeArchived.toggle()
+                        refreshChatGptPreview()
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: chatGptIncludeArchived ? "checkmark.square.fill" : "square")
+                                .font(.system(size: 18, weight: .semibold))
+                                .foregroundStyle(chatGptIncludeArchived ? AppPalette.primaryStrong : AppPalette.textSecondary)
+                                .accessibilityHidden(true)
+                            Text("アーカイブ済みのURLも含める")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(AppPalette.textPrimary)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 0)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isLoadingChatGptPreview || isPreparingChatGpt)
+                    .opacity((isLoadingChatGptPreview || isPreparingChatGpt) ? 0.62 : 1)
+                    .accessibilityLabel("アーカイブ済みのURLも含める")
+                    .accessibilityValue(chatGptIncludeArchived ? "オン" : "オフ")
+                    .accessibilityHint("オンにするとアーカイブ済みのURLもAIに渡す対象に含まれます")
+                    .accessibilityAddTraits(chatGptIncludeArchived ? .isSelected : [])
+                    // 項目7: プレビューでの個別チェック外し
+                    if !preview.eligibleItems.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("送る項目（チェックを外すと対象から除外されます）")
+                                .font(.system(size: 14, weight: .heavy, design: .rounded))
+                                .foregroundStyle(AppPalette.textPrimary)
+                            ForEach(preview.eligibleItems) { item in
+                                chatGptEntryToggleRow(item)
+                            }
+                        }
+                        .padding(.top, 2)
+                    }
                 }
 
                 DisclosureGroup("送る内容について") {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("URL・タイトル・メモの抜粋などを渡します。")
-                        Text("共有タグ・削除待ち・アーカイブは対象外です。")
+                        Text("共有タグ・削除待ちのURLは対象外です。")
+                        Text("アーカイブは既定で対象外ですが、チェックで含められます。")
                         Text("個人情報の伏せ字は完全ではありません。")
                         Text("質問と送信はAI側で行います。")
                         if let displayedPreview,
@@ -425,6 +588,20 @@ struct ExportSheet: View {
                     }
                 }
 
+                if let displayedPreview, !displayedPreview.eligibleItems.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("AIへのお願い（共有時にクリップボードに自動コピー）")
+                            .font(.system(size: 15, weight: .heavy, design: .rounded))
+                            .foregroundStyle(AppPalette.textPrimary)
+                        HStack(spacing: 8) {
+                            presetButton(.summarize)
+                            presetButton(.compare)
+                            presetButton(.plan)
+                        }
+                    }
+                    .padding(.top, 10)
+                }
+
                 if let errorMessage {
                     Text(errorMessage)
                         .font(.system(size: 15, weight: .semibold))
@@ -442,7 +619,10 @@ struct ExportSheet: View {
                     sendChatGptFile(
                         displayedSelectedTagIDs: displayedSelection,
                         displayedSnapshotToken: displayedPreview?.snapshotToken,
-                        displayedEntryCount: displayedPreview?.eligibleCount
+                        displayedEntryCount: displayedPreview.map { preview in
+                            preview.eligibleItems.filter { !chatGptExcludedPublicSafeIDs.contains($0.id) }.count
+                        },
+                        displayedFormat: chatGptSelectedFormat
                     )
                 } label: {
                     if isPreparingChatGpt {
@@ -463,13 +643,106 @@ struct ExportSheet: View {
     }
 
     private var canSendToChatGpt: Bool {
-        !isPreparingChatGpt &&
+        let effectiveEligibleCount = chatGptPreview.map { preview in
+            preview.eligibleItems.filter { !chatGptExcludedPublicSafeIDs.contains($0.id) }.count
+        } ?? 0
+        return !isPreparingChatGpt &&
             !isStandardExporting &&
             !isLoadingChatGptPreview &&
             !isShowingShareSheet &&
             chatGptPreviewError == nil &&
             !selectedChatGptLocalTagIDs.isEmpty &&
-            chatGptPreview?.eligibleItems.isEmpty == false
+            effectiveEligibleCount > 0
+    }
+
+    /// 項目4: FULL_COPY（全文コピー）の選択可否。
+    /// 対象20件以下 かつ 推定30,000字以下（=1回の貼り付けで扱いやすい分量）のときのみ許可する。
+    private var isChatGptFullCopyAvailable: Bool {
+        guard let preview = chatGptPreview else { return false }
+        let included = preview.eligibleItems
+            .filter { !chatGptExcludedPublicSafeIDs.contains($0.id) }
+        let estimatedCharacters = included.reduce(0) { $0 + $1.archiveEntryJSON.utf8.count }
+        return included.count <= 20 && estimatedCharacters <= 30_000
+    }
+
+    /// 項目4: 書き出し形式の選択。切り替えで準備済みアーカイブを無効化する。
+    private func selectChatGptFormat(_ format: AIHandoffExportFormat) {
+        if format == .fullCopy && !isChatGptFullCopyAvailable {
+            errorMessage = "全文コピーは件数が少ない場合（20件以下・推定30,000字以下）のみ使えます。ZIPまたは単一Markdownを選んでください。"
+            return
+        }
+        guard chatGptSelectedFormat != format else { return }
+        invalidatePreparedChatGptFile()
+        errorMessage = nil
+        chatGptSelectedFormat = format
+    }
+
+    private func chatGptFormatTile(_ format: AIHandoffExportFormat) -> some View {
+        let selected = chatGptSelectedFormat == format
+        let unavailable = format == .fullCopy && !isChatGptFullCopyAvailable
+        return Button {
+            selectChatGptFormat(format)
+        } label: {
+            VStack(spacing: 4) {
+                if selected {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(AppPalette.primaryStrong)
+                }
+                Text(format.displayName)
+                    .font(.system(size: 13, weight: .medium, design: .rounded))
+                    .foregroundStyle(selected ? AppPalette.primaryStrong : AppPalette.textSecondary)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.8)
+            }
+            .padding(.vertical, 10)
+            .padding(.horizontal, 6)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(selected ? AppPalette.primary.opacity(0.18) : AppPalette.surfaceSoft)
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .stroke(selected ? AppPalette.primaryStrong : AppPalette.outlineSoft, lineWidth: selected ? 2 : 1)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .disabled(isPreparingChatGpt || isLoadingChatGptPreview || unavailable)
+        .opacity(unavailable ? 0.55 : 1)
+        .accessibilityLabel("書き出し形式 \(format.displayName)")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    @ViewBuilder
+    private func presetButton(_ preset: AIPromptPreset) -> some View {
+        let isSelected = selectedPromptPreset == preset
+        Button {
+            selectedPromptPreset = preset
+        } label: {
+            VStack(spacing: 4) {
+                if isSelected {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(AppPalette.primaryStrong)
+                }
+                Text(preset.label)
+                    .font(.system(size: 13, weight: .medium, design: .rounded))
+                    .foregroundStyle(isSelected ? AppPalette.primaryStrong : AppPalette.textSecondary)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.8)
+            }
+            .padding(.vertical, 10)
+            .padding(.horizontal, 6)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(isSelected ? AppPalette.primary.opacity(0.18) : AppPalette.surfaceSoft)
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .stroke(isSelected ? AppPalette.primaryStrong : AppPalette.outlineSoft, lineWidth: isSelected ? 2 : 1)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+        .buttonStyle(.plain)
     }
 
     private func previewCountBadge(label: String, count: Int, highlighted: Bool) -> some View {
@@ -691,6 +964,55 @@ struct ExportSheet: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
+    /// 項目7: プレビューでの個別チェック外し行（チェックを外すと対象から除外される）。
+    private func chatGptEntryToggleRow(_ item: ChatGptExportPreviewItem) -> some View {
+        let included = !chatGptExcludedPublicSafeIDs.contains(item.id)
+        return Button {
+            invalidatePreparedChatGptFile()
+            if chatGptExcludedPublicSafeIDs.contains(item.id) {
+                chatGptExcludedPublicSafeIDs.remove(item.id)
+            } else {
+                chatGptExcludedPublicSafeIDs.insert(item.id)
+            }
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: included ? "checkmark.square.fill" : "square")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(included ? AppPalette.primaryStrong : AppPalette.textSecondary)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(item.title.isEmpty ? "（タイトル未取得）" : item.title)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(AppPalette.textPrimary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Text(item.normalizedURL)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(AppPalette.textSecondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .frame(minHeight: 44)
+            .background(included ? Color.clear : AppPalette.surfaceSoft, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(included ? AppPalette.primary.opacity(0.4) : AppPalette.outlineSoft, lineWidth: 1)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .disabled(isPreparingChatGpt)
+        .opacity(isPreparingChatGpt ? 0.62 : 1)
+        .accessibilityLabel(included ? "\(item.title)、対象に含める" : "\(item.title)、対象から除外")
+        .accessibilityValue(included ? "含めています" : "除外しています")
+        .accessibilityHint("タップして対象の内外を切り替えます")
+        .accessibilityAddTraits(included ? .isSelected : [])
+    }
+
     private func formatButton(_ item: URLExportOutputFormat) -> some View {
         let selected = selectedFormat == item
         return Button {
@@ -819,6 +1141,7 @@ struct ExportSheet: View {
         chatGptPreviewTask?.cancel()
         chatGptPreparationTask?.cancel()
         let selectedTagIDs = selectedChatGptLocalTagIDs
+        let includeArchived = chatGptIncludeArchived
         let requestID = UUID()
         let generationID = UUID()
         chatGptPreviewRequestID = requestID
@@ -828,6 +1151,8 @@ struct ExportSheet: View {
         chatGptPreviewError = nil
         errorMessage = nil
         isPreparingChatGpt = false
+        // 新しいプレビューでは対象項目が変わるため、チェック外しの状態はリセットする
+        chatGptExcludedPublicSafeIDs = []
         guard !selectedTagIDs.isEmpty else {
             isLoadingChatGptPreview = false
             return
@@ -835,23 +1160,29 @@ struct ExportSheet: View {
         isLoadingChatGptPreview = true
         let task = Task { @MainActor in
             do {
-                let preview = try await model.chatGptExportPreview(selectedLocalTagIDs: selectedTagIDs)
+                let preview = try await model.chatGptExportPreview(
+                    selectedLocalTagIDs: selectedTagIDs,
+                    includeArchived: includeArchived
+                )
                 try Task.checkCancellation()
                 guard requestID == chatGptPreviewRequestID,
                       generationID == chatGptGenerationID,
-                      selectedTagIDs == selectedChatGptLocalTagIDs else { return }
+                      selectedTagIDs == selectedChatGptLocalTagIDs,
+                      includeArchived == chatGptIncludeArchived else { return }
                 chatGptPreview = preview
             } catch is CancellationError {
                 return
             } catch {
                 guard requestID == chatGptPreviewRequestID,
                       generationID == chatGptGenerationID,
-                      selectedTagIDs == selectedChatGptLocalTagIDs else { return }
+                      selectedTagIDs == selectedChatGptLocalTagIDs,
+                      includeArchived == chatGptIncludeArchived else { return }
                 chatGptPreviewError = (error as? LocalizedError)?.errorDescription ?? "対象を確認できませんでした。もう一度お試しください。"
             }
             guard requestID == chatGptPreviewRequestID,
                   generationID == chatGptGenerationID,
-                  selectedTagIDs == selectedChatGptLocalTagIDs else { return }
+                  selectedTagIDs == selectedChatGptLocalTagIDs,
+                  includeArchived == chatGptIncludeArchived else { return }
             isLoadingChatGptPreview = false
             chatGptPreviewTask = nil
         }
@@ -861,7 +1192,8 @@ struct ExportSheet: View {
     private func sendChatGptFile(
         displayedSelectedTagIDs: Set<Int64>,
         displayedSnapshotToken: String?,
-        displayedEntryCount: Int?
+        displayedEntryCount: Int?,
+        displayedFormat: AIHandoffExportFormat
     ) {
         guard !isLoadingChatGptPreview,
               !isPreparingChatGpt,
@@ -872,15 +1204,24 @@ struct ExportSheet: View {
             chatGptPreviewError = "\(aiProvider.displayName)に送れる保存リンクがありません。タグを選び、対象を確認してからもう一度お試しください。"
             return
         }
+        let effectiveEntryCount = preview.eligibleItems
+            .filter { !chatGptExcludedPublicSafeIDs.contains($0.id) }
+            .count
         guard !displayedSelectedTagIDs.isEmpty,
               displayedSnapshotToken == preview.snapshotToken,
-              displayedEntryCount == preview.eligibleCount,
-              displayedSelectedTagIDs == selectedChatGptLocalTagIDs else {
+              displayedEntryCount == effectiveEntryCount,
+              displayedSelectedTagIDs == selectedChatGptLocalTagIDs,
+              displayedFormat == chatGptSelectedFormat else {
             errorMessage = "対象が変わりました。もう一度確認してください。"
             return
         }
-        guard !preview.eligibleItems.isEmpty else {
-            chatGptPreviewError = "\(aiProvider.displayName)に送れる保存リンクがありません。タグを選び、対象を確認してからもう一度お試しください。"
+        // 項目4: FULL_COPY はタイル選択時点でしきい値を満たしていることを送信時にも再検証する
+        if displayedFormat == .fullCopy && !isChatGptFullCopyAvailable {
+            errorMessage = "全文コピーは件数が少ない場合（20件以下・推定30,000字以下）のみ使えます。ZIPまたは単一Markdownを選んでください。"
+            return
+        }
+        guard effectiveEntryCount > 0 else {
+            chatGptPreviewError = "\(aiProvider.displayName)に送れる保存リンクがありません。チェックを外した項目を確認してください。"
             return
         }
 
@@ -888,7 +1229,10 @@ struct ExportSheet: View {
         let selectedTagIDs = displayedSelectedTagIDs
         let expectedSnapshotToken = displayedSnapshotToken ?? ""
         let expectedEntryCount = displayedEntryCount ?? 0
+        let excludedPublicSafeIDs = chatGptExcludedPublicSafeIDs
+        let includeArchived = chatGptIncludeArchived
         let generationID = chatGptGenerationID
+        let outputFormat = displayedFormat
         invalidatePreparedChatGptFile()
         isPreparingChatGpt = true
         let task = Task { @MainActor in
@@ -896,7 +1240,10 @@ struct ExportSheet: View {
             do {
                 let archive = try await model.prepareChatGptExportArchive(
                     selectedLocalTagIDs: selectedTagIDs,
-                    expectedSnapshotToken: expectedSnapshotToken
+                    expectedSnapshotToken: expectedSnapshotToken,
+                    includeArchived: includeArchived,
+                    excludedPublicSafeIDs: excludedPublicSafeIDs,
+                    outputFormat: outputFormat
                 )
                 try Task.checkCancellation()
                 guard archive.entryCount == expectedEntryCount else {
@@ -916,6 +1263,7 @@ struct ExportSheet: View {
                 preparedChatGptEntryCount = archive.entryCount
                 preparedChatGptSnapshotToken = expectedSnapshotToken
                 preparedChatGptSelectedTagIDs = selectedTagIDs
+                preparedChatGptExcludedPublicSafeIDs = excludedPublicSafeIDs
                 preparedChatGptGenerationID = generationID
                 generatedFileURL = nil
                 sharePreparedChatGptFile()
@@ -942,15 +1290,36 @@ struct ExportSheet: View {
     }
 
     private func sharePreparedChatGptFile() {
+        let effectiveExcludedIDs = Set(
+            chatGptPreview?.eligibleItems.map(\.id).filter { chatGptExcludedPublicSafeIDs.contains($0) } ?? []
+        )
         guard let preparedChatGptFileURL,
               FileManager.default.fileExists(atPath: preparedChatGptFileURL.path),
               preparedChatGptSnapshotToken == chatGptPreview?.snapshotToken,
               preparedChatGptSelectedTagIDs == selectedChatGptLocalTagIDs,
-              preparedChatGptGenerationID == chatGptGenerationID else {
+              preparedChatGptGenerationID == chatGptGenerationID,
+              preparedChatGptExcludedPublicSafeIDs == effectiveExcludedIDs else {
             errorMessage = "対象が変わりました。もう一度確認してください。"
             return
         }
         errorMessage = nil
+        if chatGptSelectedFormat == .fullCopy {
+            // 項目4: 全文コピーは共有シートを開かず、プロンプト＋本文をクリップボードへ入れる
+            do {
+                let documentText = try String(contentsOf: preparedChatGptFileURL, encoding: .utf8)
+                UIPasteboard.general.string =
+                    promptText(for: selectedPromptPreset, outputFormat: .fullCopy) + "\n\n---\n\n" + documentText
+            } catch {
+                errorMessage = "エクスポートファイルを確認できません。もう一度作成してください。"
+                return
+            }
+            let entryCount = preparedChatGptEntryCount ?? 0
+            invalidatePreparedChatGptFile(force: true)
+            successMessage = "\(entryCount)件の全文をクリップボードにコピーしました"
+            return
+        }
+        // プリセットプロンプトをクリップボードに自動コピー
+        UIPasteboard.general.string = promptText(for: selectedPromptPreset, outputFormat: chatGptSelectedFormat)
         shareItems = [preparedChatGptFileURL]
         isSharingPreparedChatGptFile = true
         isShowingShareSheet = true
@@ -967,6 +1336,7 @@ struct ExportSheet: View {
         preparedChatGptEntryCount = nil
         preparedChatGptSnapshotToken = nil
         preparedChatGptSelectedTagIDs = []
+        preparedChatGptExcludedPublicSafeIDs = []
         preparedChatGptGenerationID = nil
         successMessage = nil
     }

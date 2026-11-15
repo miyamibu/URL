@@ -51,8 +51,8 @@ Exportはユーザー操作で生成されるローカルartifact。現在の実
 ## ChatGPT Handoff Contract
 
 - ユーザーが選択した自作タグをOR条件で照合する。共有タグは選択対象にしない。
-- 対象データは ACTIVE、local provenanceあり、pending deleteなし、shared tag allocationなしに限る。
-- 選択した自作タグ、対象件数、除外件数をZIP生成前に表示する。送る情報と伏せ字の限界は開閉できる短い説明で示す。対象が0件なら生成を拒否する。
+- 対象データは ACTIVE、local provenanceあり、pending deleteなし、shared tag allocationなしに限る。アーカイブ済み（ARCHIVED）は既定で除外し、UI上の明示的なトグル（既定OFF）でオプトインした場合のみ対象に含める。オプトイン時も pending delete と shared tag allocation は除外し続ける。
+- 選択した自作タグ、対象件数、除外件数をZIP生成前に表示する。プレビュー上で個別アイテムのチェックを外して対象から除外できる（除外はpublicSafeIdで指定し、生成時に同じsnapshot・タグ集合・除外集合を再検証する）。送る情報と伏せ字の限界は開閉できる短い説明で示す。対象が0件なら生成を拒否する。
 - previewとZIPには同じredaction結果を使う。既知のemail/phone/token-like/Supabase/JWT/local-pathパターンを検出して伏せ字にするが、未知の秘密は残る可能性があると表示し、表示対象への明示確認を「選択providerに送る」ボタンの押下で受け、同じsnapshotとタグ集合を再検証してから生成/共有する。
 - 出力は `rinbam-chatgpt-YYYYMMDD-HHmmss.zip` 形式のZIPだけとする。通常エクスポートのZIP/JSON形式は変えない。
 - ChatGPT用ZIPのmanifestに選択したローカルtag IDを含めず、entry/tagのローカルDB IDも `entries.jsonl` とentryファイル名から除外する。外部識別には `publicSafeId` とtag名/scopeを使う。通常エクスポートの既存ID出力は互換性のため変えない。

@@ -1610,7 +1610,10 @@ final class URLSaverAppModel: ObservableObject {
         )
     }
 
-    func chatGptExportPreview(selectedLocalTagIDs: Set<Int64>) async throws -> ChatGptExportPreview {
+    func chatGptExportPreview(
+        selectedLocalTagIDs: Set<Int64>,
+        includeArchived: Bool = false
+    ) async throws -> ChatGptExportPreview {
         let services = services
         let operation = Task.detached(priority: .userInitiated) {
             try Task.checkCancellation()
@@ -1628,7 +1631,8 @@ final class URLSaverAppModel: ObservableObject {
                 entries: snapshot.entries,
                 localTags: snapshot.localTags,
                 localTagAssignments: snapshot.localTagAssignments,
-                sharedTagsByEntryID: sharedTagsByEntryID
+                sharedTagsByEntryID: sharedTagsByEntryID,
+                includeArchived: includeArchived
             )
         }
         return try await withTaskCancellationHandler(
@@ -1639,7 +1643,10 @@ final class URLSaverAppModel: ObservableObject {
 
     func prepareChatGptExportArchive(
         selectedLocalTagIDs: Set<Int64>,
-        expectedSnapshotToken: String
+        expectedSnapshotToken: String,
+        includeArchived: Bool = false,
+        excludedPublicSafeIDs: Set<String> = [],
+        outputFormat: AIHandoffExportFormat = .zip
     ) async throws -> PreparedExportArchive {
         try Task.checkCancellation()
         let syncSucceeded = await syncSharedTagCloud(showFailureNotification: false)
@@ -1666,7 +1673,10 @@ final class URLSaverAppModel: ObservableObject {
                 localTags: snapshot.localTags,
                 localTagAssignments: snapshot.localTagAssignments,
                 sharedTagsByEntryID: sharedTagsByEntryID,
-                appVersion: appVersion
+                appVersion: appVersion,
+                includeArchived: includeArchived,
+                excludedPublicSafeIDs: excludedPublicSafeIDs,
+                outputFormat: outputFormat
             )
         }
         return try await withTaskCancellationHandler(

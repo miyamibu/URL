@@ -84,6 +84,7 @@ import jp.mimac.urlsaver.data.PreparedExportArchive
 import jp.mimac.urlsaver.data.ExportScope
 import jp.mimac.urlsaver.data.ExportTagOption
 import jp.mimac.urlsaver.data.ExportOutputFormat
+import jp.mimac.urlsaver.data.ChatGptExportFormat
 import jp.mimac.urlsaver.domain.ServiceType
 import jp.mimac.urlsaver.domain.SharedTagScope
 import kotlinx.coroutines.Dispatchers
@@ -358,9 +359,10 @@ fun ChatGptExportScreen(
     var shareRequested by remember { mutableStateOf(false) }
     var shareError by remember { mutableStateOf<String?>(null) }
     val displayedPreview = uiState.preview
+    val effectiveEntryCount = displayedPreview?.entries?.count { it.publicSafeId !in uiState.excludedPublicIds } ?: 0
     val sendEnabled = !shareRequested && uiState.preparedArchive == null && isAiSendEnabled(
         selectedTagCount = uiState.selectedTagIds.size,
-        targetCount = displayedPreview?.entries?.size ?: 0,
+        targetCount = effectiveEntryCount,
         isPreviewLoading = uiState.isPreviewLoading,
         isPreparingArchive = uiState.isArchivePreparing,
     )
@@ -379,10 +381,16 @@ fun ChatGptExportScreen(
         if (!shareRequested || archive == null) return@LaunchedEffect
         shareRequested = false
         try {
-            shareAiArchive(context, archive, provider)
+            if (uiState.selectedFormat == ChatGptExportFormat.FULL_COPY) {
+                // 項目4: 全文コピーは共有シートを開かず、プロンプト＋本文をクリップボードへ
+                copyFullTextExportToClipboard(context, archive, uiState.selectedPreset)
+                viewModel.markChatGptFullCopyCompleted(archive.entryCount)
+            } else {
+                shareAiArchive(context, archive, provider, uiState.selectedPreset, uiState.selectedFormat)
+            }
         } catch (throwable: Exception) {
             shareError = throwable.message
-                ?: "共有画面を開けませんでした。もう一度お試しください。"
+                ?: "コピーできませんでした。もう一度お試しください。"
         } finally {
             viewModel.releasePreparedChatGptArchive(archive)
         }
@@ -428,7 +436,9 @@ fun ChatGptExportScreen(
                         viewModel.requestChatGptSend(
                             displayedTagIds = uiState.selectedTagIds,
                             displayedSnapshotToken = preview.snapshotToken,
-                            displayedTargetCount = preview.entries.size,
+                            displayedTargetCount = effectiveEntryCount,
+                            displayedExcludedCount = uiState.excludedPublicIds.size,
+                            displayedFormat = uiState.selectedFormat,
                         )
                     },
                     enabled = sendEnabled,
@@ -471,6 +481,20 @@ fun ChatGptExportScreen(
                     viewModel.toggleChatGptTagSelection(tagID)
                 },
                 onRetryPreview = viewModel::retryChatGptPreview,
+                onSelectPreset = viewModel::selectChatGptPreset,
+                onToggleIncludeArchived = { include ->
+                    shareError = null
+                    viewModel.setChatGptIncludeArchived(include)
+                },
+                onToggleEntryExclusion = { publicSafeId ->
+                    shareError = null
+                    viewModel.toggleChatGptEntryExclusion(publicSafeId)
+                },
+                onSelectFormat = { format ->
+                    shareError = null
+                    viewModel.selectChatGptFormat(format)
+                },
+                fullCopyAvailable = viewModel.isChatGptFullCopyAvailable(),
             )
         }
     }
@@ -560,6 +584,11 @@ private fun ChatGptExportContent(
     providerDisplayName: String,
     onToggleTag: (Long) -> Unit,
     onRetryPreview: () -> Unit,
+    onSelectPreset: (AiPromptPreset) -> Unit,
+    onToggleIncludeArchived: (Boolean) -> Unit,
+    onToggleEntryExclusion: (String) -> Unit,
+    onSelectFormat: (ChatGptExportFormat) -> Unit,
+    fullCopyAvailable: Boolean,
 ) {
     var explanationExpanded by remember { mutableStateOf(false) }
     val preview = uiState.preview
@@ -612,8 +641,26 @@ private fun ChatGptExportContent(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                AiCountCard(label = "対象", count = preview.entries.size, modifier = Modifier.weight(1f))
-                AiCountCard(label = "除外", count = preview.excludedCount, modifier = Modifier.weight(1f))
+                AiCountCard(label = "対象", count = preview.entries.count { it.publicSafeId !in uiState.excludedPublicIds }, modifier = Modifier.weight(1f))
+                AiCountCard(label = "除外", count = preview.excludedCount + uiState.excludedPublicIds.size, modifier = Modifier.weight(1f))
+            }
+            if (preview.entries.isNotEmpty()) {
+                val estimatedChars = preview.entries
+                    .filter { it.publicSafeId !in uiState.excludedPublicIds }
+                    .sumOf { it.archiveEntryJson.length }
+                val estimatedKiB = estimatedChars / 1024
+                // 項目4: サイズ目安は選択中の形式に連動させる
+                val estimatedLabel = when (uiState.selectedFormat) {
+                    ChatGptExportFormat.ZIP -> "推定サイズ(ZIP): ${estimatedKiB}KB・文字数${estimatedChars}字"
+                    ChatGptExportFormat.SINGLE_MARKDOWN,
+                    ChatGptExportFormat.FULL_COPY,
+                    -> "推定サイズ(単一Markdown): ${estimatedKiB}KB・文字数${estimatedChars}字"
+                }
+                Text(
+                    text = estimatedLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
             if (preview.entries.isEmpty()) {
                 Text(
@@ -621,11 +668,137 @@ private fun ChatGptExportContent(
                     color = MaterialTheme.colorScheme.error,
                 )
             }
+            // 項目7: アーカイブ除外トグル（既定=除外のまま）
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                androidx.compose.material3.Checkbox(
+                    checked = uiState.includeArchived,
+                    onCheckedChange = onToggleIncludeArchived,
+                )
+                Text(
+                    text = "アーカイブ済みのURLも含める",
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(start = 4.dp),
+                )
+            }
+            // 項目7: プレビューでの個別チェック外し
+            if (preview.entries.isNotEmpty()) {
+                ExportSectionLabel("送る項目（チェックを外すと対象から除外されます）")
+                preview.entries.forEach { entry ->
+                    val included = entry.publicSafeId !in uiState.excludedPublicIds
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onToggleEntryExclusion(entry.publicSafeId) },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        androidx.compose.material3.Checkbox(
+                            checked = included,
+                            onCheckedChange = { onToggleEntryExclusion(entry.publicSafeId) },
+                        )
+                        Column(modifier = Modifier.padding(start = 4.dp)) {
+                            Text(
+                                text = entry.effectiveTitle.ifBlank { "（タイトル未取得）" },
+                                style = MaterialTheme.typography.bodyMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = entry.normalizedUrl,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 
     if (error != null) {
         Text(text = error, color = MaterialTheme.colorScheme.error)
+    }
+
+    // プリセット選択
+    if (preview != null && preview.entries.isNotEmpty()) {
+        ExportSectionLabel("AIへのお願い（共有時にクリップボードに自動コピー）")
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            AiPromptPreset.values().forEach { preset ->
+                val selected = uiState.selectedPreset == preset
+                OutlinedButton(
+                    onClick = { onSelectPreset(preset) },
+                    modifier = Modifier.weight(1f),
+                    border = if (selected) {
+                        BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+                    } else {
+                        BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                    },
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        if (selected) {
+                            Icon(Icons.Outlined.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                        }
+                        Text(
+                            preset.label,
+                            style = MaterialTheme.typography.labelMedium,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    // 項目4: 書き出し形式スイッチ（AI共有のみ。対象集合は形式によらず同一）
+    if (preview != null && preview.entries.isNotEmpty()) {
+        ExportSectionLabel("書き出し形式")
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            ChatGptExportFormat.entries.forEach { format ->
+                val selected = uiState.selectedFormat == format
+                val fullCopyUnavailable = format == ChatGptExportFormat.FULL_COPY &&
+                    !fullCopyAvailable
+                OutlinedButton(
+                    onClick = { onSelectFormat(format) },
+                    enabled = !fullCopyUnavailable,
+                    modifier = Modifier.weight(1f),
+                    border = if (selected) {
+                        BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+                    } else {
+                        BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                    },
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        if (selected) {
+                            Icon(Icons.Outlined.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                        }
+                        Text(
+                            text = format.displayName,
+                            style = MaterialTheme.typography.labelMedium,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                }
+            }
+        }
+        if (uiState.selectedFormat == ChatGptExportFormat.FULL_COPY && !fullCopyAvailable) {
+            Text(
+                text = "全文コピーは件数が少ない場合（20件以下・推定30,000字以下）のみ使えます",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 
     TextButton(onClick = { explanationExpanded = !explanationExpanded }) {
@@ -635,7 +808,7 @@ private fun ChatGptExportContent(
     }
     if (explanationExpanded) {
         Text(
-            text = "URL・タイトル・自作タグ・メモの抜粋などを渡します。共有タグ・削除待ち・アーカイブ・共有中のURLは対象外です。個人情報の伏せ字は完全ではありません。質問の入力と最終送信は${providerDisplayName}で行います。",
+            text = "URL・タイトル・自作タグ・メモの抜粋などを渡します。共有タグ・削除待ち・共有中のURLは対象外です。アーカイブは既定で対象外ですが、チェックで含められます。個人情報の伏せ字は完全ではありません。質問の入力と最終送信は${providerDisplayName}で行います。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -1130,7 +1303,10 @@ private suspend fun shareExportArchive(
 private suspend fun shareChatGptArchive(
     context: Context,
     archive: PreparedExportArchive,
+    preset: AiPromptPreset,
+    outputFormat: ChatGptExportFormat = ChatGptExportFormat.ZIP,
 ) {
+    copyPresetPromptToClipboard(context, preset, outputFormat)
     val uri = cacheExportArchive(context, archive)
     val directIntent = buildChatGptDirectShareIntent(context, archive, uri)
     val directOutcome = try {
@@ -1146,7 +1322,12 @@ private suspend fun shareChatGptArchive(
     if (!shouldFallbackToChatGptChooser(directOutcome)) return
 
     val fallbackIntent = buildArchiveShareIntent(context, archive, uri)
-    val chooser = Intent.createChooser(fallbackIntent, "ChatGPT用ZIPを共有").apply {
+    val chooserTitle = if (outputFormat == ChatGptExportFormat.SINGLE_MARKDOWN) {
+        "ChatGPT用Markdownを共有"
+    } else {
+        "ChatGPT用ZIPを共有"
+    }
+    val chooser = Intent.createChooser(fallbackIntent, chooserTitle).apply {
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
     context.startActivity(chooser)
@@ -1156,18 +1337,45 @@ private suspend fun shareAiArchive(
     context: Context,
     archive: PreparedExportArchive,
     provider: AiHandoffProvider,
+    preset: AiPromptPreset = AiPromptPreset.SUMMARIZE,
+    outputFormat: ChatGptExportFormat = ChatGptExportFormat.ZIP,
 ) {
     if (provider == AiHandoffProvider.CHAT_GPT) {
-        shareChatGptArchive(context, archive)
+        shareChatGptArchive(context, archive, preset, outputFormat)
         return
     }
 
+    copyPresetPromptToClipboard(context, preset, outputFormat)
     val uri = cacheExportArchive(context, archive)
     val shareIntent = buildArchiveShareIntent(context, archive, uri)
-    val chooser = Intent.createChooser(shareIntent, "${provider.displayName}へ渡すZIPを共有").apply {
+    val chooser = Intent.createChooser(shareIntent, "${provider.displayName}へ渡す書き出しを共有").apply {
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
     context.startActivity(chooser)
+}
+
+/**
+ * 項目4: 全文コピー。準備済み rinbam.md の本文と形式別プロンプトを
+ * 1つのクリップとしてクリップボードへコピーする（共有シートは開かない）。
+ */
+internal fun copyFullTextExportToClipboard(
+    context: Context,
+    archive: PreparedExportArchive,
+    preset: AiPromptPreset,
+) {
+    val sourceFile = archive.file.canonicalFile
+    require(sourceFile.isFile && sourceFile.length() == archive.byteCount) {
+        "エクスポートファイルを確認できません。もう一度作成してください。"
+    }
+    val documentText = sourceFile.readText(Charsets.UTF_8)
+    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+    val combined = buildString {
+        append(presetPromptText(preset, ChatGptExportFormat.FULL_COPY))
+        append("\n\n---\n\n")
+        append(documentText)
+    }
+    val clip = ClipData.newPlainText("rinbam-full-copy", combined)
+    clipboard.setPrimaryClip(clip)
 }
 
 internal suspend fun cacheExportArchive(
@@ -1224,8 +1432,10 @@ internal suspend fun writeCachedExportArchive(
     context: Context,
     archive: PreparedExportArchive,
 ): File {
-    require(!archive.fileName.startsWith("rinbam-chatgpt-") || archive.byteCount <= MAX_CHATGPT_ARCHIVE_BYTES) {
-        "ChatGPT用ZIPが大きすぎます（上限 ${MAX_CHATGPT_ARCHIVE_BYTES / BYTES_PER_MIB} MiB）。タグを分けてお試しください。"
+    // 項目4: 単一Markdown・全文コピー（rinbam.md）もZIPと同じ上限検査の対象にする
+    val isChatGptArchiveName = archive.fileName == "rinbam.zip" || archive.fileName == "rinbam.md"
+    require(!isChatGptArchiveName || archive.byteCount <= MAX_CHATGPT_ARCHIVE_BYTES) {
+        "ChatGPT用の書き出しが大きすぎます（上限 ${MAX_CHATGPT_ARCHIVE_BYTES / BYTES_PER_MIB} MiB）。タグを分けてお試しください。"
     }
     return withContext(Dispatchers.IO) {
         val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
@@ -1320,6 +1530,85 @@ internal fun buildChatGptDirectShareIntent(
     uri: Uri,
 ): Intent = buildArchiveShareIntent(context, archive, uri).apply {
     setPackage(CHATGPT_ANDROID_PACKAGE)
+}
+
+private const val CHATGPT_SUMMARIZE_PROMPT = """rinbam.zip を読み、00_README_FOR_AI.md の規則に従うこと。
+
+保存されているURL群の全体像を把握し、以下の構成で要約・整理してください。
+1. 全体の傾向（総件数、主なドメイン分布、保存内容のテーマ概観）
+2. テーマ・用途別のグループ分け（各項目には必ず item ID を付記すること）
+3. タイトル未取得やメモ不足など、確認・整理が必要な項目のリストアップ
+
+ZIP内に存在する情報のみを根拠とし、未取得のタイトルや未記載のページ内容を推測で補完しないでください。"""
+
+private const val CHATGPT_SUMMARIZE_PROMPT_MARKDOWN = """このあと貼り付ける rinbam.md（単一Markdown）を読み、冒頭の「00_README_FOR_AI.md」の規則に従うこと。
+
+保存されているURL群の全体像を把握し、以下の構成で要約・整理してください。
+1. 全体の傾向（総件数、主なドメイン分布、保存内容のテーマ概観）
+2. テーマ・用途別のグループ分け（各項目には必ず item ID を付記すること）
+3. タイトル未取得やメモ不足など、確認・整理が必要な項目のリストアップ
+
+ファイル内に存在する情報のみを根拠とし、未取得のタイトルや未記載のページ内容を推測で補完しないでください。"""
+
+private const val CHATGPT_COMPARE_PROMPT = """rinbam.zip を読み、00_README_FOR_AI.md の規則に従うこと。
+
+保存されている複数のURLを比較・検討しやすい形式で整理してください。
+1. 各項目を並べた比較表の作成（列：item ID / タイトル / ドメイン / 保存日時 / タグ・メモから読み取れる用途や特徴）
+2. 比較表から読み取れる共通点、相違点、および重複・類似候補の整理
+3. 目的別の使い分けや優先して確認すべき項目の提案
+
+すべての項目に必ず item ID を引用し、タイトル未取得や詳細不明の項目は推測で埋めず「未取得」「記載なし」として扱ってください。"""
+
+private const val CHATGPT_COMPARE_PROMPT_MARKDOWN = """このあと貼り付ける rinbam.md（単一Markdown）を読み、冒頭の「00_README_FOR_AI.md」の規則に従うこと。
+
+保存されている複数のURLを比較・検討しやすい形式で整理してください。
+1. 各項目を並べた比較表の作成（列：item ID / タイトル / ドメイン / 保存日時 / タグ・メモから読み取れる用途や特徴）
+2. 比較表から読み取れる共通点、相違点、および重複・類似候補の整理
+3. 目的別の使い分けや優先して確認すべき項目の提案
+
+すべての項目に必ず item ID を引用し、タイトル未取得や詳細不明の項目は推測で埋めず「未取得」「記載なし」として扱ってください。"""
+
+private const val CHATGPT_PLAN_PROMPT = """rinbam.zip を読み、00_README_FOR_AI.md の規則に従うこと。
+
+保存されているURL群を消化・活用するための実践的な行動計画を作成してください。
+1. テーマ・目的別の分類と、着手すべき優先順位（優先理由も明記）
+2. 具体的なステップに分解した行動計画（最初に確認すべき項目、調査・比較すべき項目、実行に移す項目など）
+3. 各ステップに対応する item ID の紐付けと、事前の確認事項（タイトル未取得やメモ欠損の確認など）
+
+ZIP内の情報のみに基づいて計画を組み立て、提案するすべてのアクションに該当する item ID を明記してください。"""
+
+private const val CHATGPT_PLAN_PROMPT_MARKDOWN = """このあと貼り付ける rinbam.md（単一Markdown）を読み、冒頭の「00_README_FOR_AI.md」の規則に従うこと。
+
+保存されているURL群を消化・活用するための実践的な行動計画を作成してください。
+1. テーマ・目的別の分類と、着手すべき優先順位（優先理由も明記）
+2. 具体的なステップに分解した行動計画（最初に確認すべき項目、調査・比較すべき項目、実行に移す項目など）
+3. 各ステップに対応する item ID の紐付けと、事前の確認事項（タイトル未取得やメモ欠損の確認など）
+
+ファイル内の情報のみに基づいて計画を組み立て、提案するすべてのアクションに該当する item ID を明記してください。"""
+
+internal fun presetPromptText(
+    preset: AiPromptPreset,
+    outputFormat: ChatGptExportFormat = ChatGptExportFormat.ZIP,
+): String {
+    val useMarkdownVariant = outputFormat != ChatGptExportFormat.ZIP
+    return when (preset) {
+        AiPromptPreset.SUMMARIZE ->
+            if (useMarkdownVariant) CHATGPT_SUMMARIZE_PROMPT_MARKDOWN else CHATGPT_SUMMARIZE_PROMPT
+        AiPromptPreset.COMPARE ->
+            if (useMarkdownVariant) CHATGPT_COMPARE_PROMPT_MARKDOWN else CHATGPT_COMPARE_PROMPT
+        AiPromptPreset.PLAN ->
+            if (useMarkdownVariant) CHATGPT_PLAN_PROMPT_MARKDOWN else CHATGPT_PLAN_PROMPT
+    }
+}
+
+internal fun copyPresetPromptToClipboard(
+    context: Context,
+    preset: AiPromptPreset,
+    outputFormat: ChatGptExportFormat = ChatGptExportFormat.ZIP,
+) {
+    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+    val clip = ClipData.newPlainText("rinbam-ai-prompt", presetPromptText(preset, outputFormat))
+    clipboard.setPrimaryClip(clip)
 }
 
 internal const val CHATGPT_ANDROID_PACKAGE = "com.openai.chatgpt"

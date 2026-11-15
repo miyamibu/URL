@@ -216,7 +216,7 @@ class ExportScreenTest {
             deleteOnExit()
         }
         val archive = PreparedExportArchive(
-            fileName = "rinbam-chatgpt-too-large.zip",
+            fileName = "rinbam.zip",
             file = oversizedFile,
             byteCount = oversizedFile.length(),
             entryCount = 1,
@@ -230,6 +230,53 @@ class ExportScreenTest {
             failed = error.message?.contains("25 MiB") == true
         }
         assertTrue(failed)
+    }
+
+    @Test
+    fun cacheExportArchive_rejectsOversizedSingleMarkdownArchive() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val oversizedFile = File.createTempFile("rinbam-chatgpt-too-large", ".md").apply {
+            RandomAccessFile(this, "rw").use { output ->
+                output.setLength((MAX_CHATGPT_ARCHIVE_BYTES + 1).toLong())
+            }
+            deleteOnExit()
+        }
+        val archive = PreparedExportArchive(
+            fileName = "rinbam.md",
+            file = oversizedFile,
+            byteCount = oversizedFile.length(),
+            entryCount = 1,
+            mimeType = "text/markdown",
+        )
+
+        var failed = false
+        try {
+            cacheExportArchive(context, archive)
+        } catch (error: IllegalArgumentException) {
+            failed = error.message?.contains("25 MiB") == true
+        }
+        assertTrue(failed)
+    }
+
+    @Test
+    fun chatGptExportScreenSource_keepsFormatSwitchWithinAiHandoffContract() {
+        val source = File("src/main/java/jp/mimac/urlsaver/ui/ExportScreen.kt").readText()
+
+        // 項目4: 形式スイッチUIはAI共有画面内にのみ存在し、対象集合は形式に依存しない
+        assertTrue(source.contains("ExportSectionLabel(\"書き出し形式\")"))
+        assertTrue(source.contains("onSelectFormat: (ChatGptExportFormat) -> Unit"))
+        assertTrue(source.contains("viewModel.selectChatGptFormat(format)"))
+        assertTrue(source.contains("fullCopyAvailable = viewModel.isChatGptFullCopyAvailable()"))
+        assertTrue(source.contains("displayedFormat = uiState.selectedFormat"))
+        // 全文コピーは共有シートを開かずクリップボードへ
+        assertTrue(source.contains("copyFullTextExportToClipboard(context, archive, uiState.selectedPreset)"))
+        assertTrue(source.contains("viewModel.markChatGptFullCopyCompleted(archive.entryCount)"))
+        // サイズ目安は選択中の形式に連動
+        assertTrue(source.contains("推定サイズ(ZIP): "))
+        assertTrue(source.contains("推定サイズ(単一Markdown): "))
+        // 既定の送信導線（ZIP共有）はそのまま維持する
+        assertTrue(source.contains("ChatGPT用ZIPを共有"))
+        assertTrue(source.contains("ChatGPT用Markdownを共有"))
     }
 
     private fun preparedArchive(fileName: String, bytes: ByteArray): PreparedExportArchive {
