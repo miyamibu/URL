@@ -552,6 +552,40 @@ final class ServiceFilterTests: XCTestCase {
         ])
     }
 
+    func testSharedTagGroupInviteStatusReadsOwnerScopedRpcAndNeverPersistsTokenMaterial() throws {
+        // 項目2バックエンド: グループ招待の状態見える化（iOS）。
+        // RPCはオーナー限定の読み取り専用で、token / token_hash を
+        // クライアントへ一切返さない契約をソースレベルで検証する。
+        let cloudSource = try String(contentsOf: sharedTagCloudSourceURL(), encoding: .utf8)
+
+        // オーナー限定の読み取りRPC呼び出し
+        XCTAssertTrue(cloudSource.contains("\"/rest/v1/rpc/list_shared_tag_group_invites\""))
+        XCTAssertTrue(cloudSource.contains("func listGroupInvites("))
+
+        // RPC応答DTOにはトークン系のフィールドがない
+        let inviteResponseRange = cloudSource.range(of: "struct RemoteSharedTagGroupInviteStatus: Decodable {")
+        XCTAssertNotNil(inviteResponseRange, "RemoteSharedTagGroupInviteStatus DTO must exist")
+        if let range = inviteResponseRange {
+            let nextStruct = cloudSource.range(of: "struct ", range: range.upperBound..<cloudSource.endIndex)
+            let dtoBody = String(cloudSource[range.lowerBound..<(nextStruct?.lowerBound ?? cloudSource.endIndex)])
+            XCTAssertFalse(dtoBody.contains("token"), "invite status DTO must not contain token fields")
+        }
+
+        // 404（本番未適用）は unavailable として静かに隠す
+        XCTAssertTrue(cloudSource.contains("statusCode == 404"))
+        XCTAssertTrue(cloudSource.contains("return .unavailable"))
+
+        let appModelSource = try String(contentsOf: appModelSourceURL(), encoding: .utf8)
+        XCTAssertTrue(appModelSource.contains("func refreshGroupInviteStatuses(remoteGroupID: String)"))
+        XCTAssertTrue(appModelSource.contains("@Published private(set) var groupInviteStatuses"))
+        XCTAssertTrue(appModelSource.contains("@Published private(set) var isGroupInviteStatusVisible"))
+
+        let rootSource = try String(contentsOf: rootViewSourceURL(), encoding: .utf8)
+        XCTAssertTrue(rootSource.contains("case inviteStatus"))
+        XCTAssertTrue(rootSource.contains("groupInviteStatus(group: group)"))
+        XCTAssertTrue(rootSource.contains("model.refreshGroupInviteStatuses(remoteGroupID: group.remoteGroupID)"))
+    }
+
     private func makeRecord(
         id: Int64,
         serviceType: URLSaveriOS.ServiceType,
@@ -628,6 +662,10 @@ final class ServiceFilterTests: XCTestCase {
 
     private func sharedTagCloudSheetSourceURL() -> URL {
         sourceURL("URLSaveriOS/UI/SharedTagCloudSheet.swift")
+    }
+
+    private func sharedTagCloudSourceURL() -> URL {
+        sourceURL("URLSaverShared/Data/SharedTagCloud.swift")
     }
 
     private func contrastRatio(foreground: Int, background: Int) -> Double {

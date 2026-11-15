@@ -238,6 +238,8 @@ final class URLSaverAppModel: ObservableObject {
     @Published private(set) var entitlements: FeatureEntitlements = ProPlan.entitlements
     @Published private(set) var sharedTags: [SharedTagSummary] = []
     @Published private(set) var sharedTagGroups: [SharedTagGroupSummary] = []
+    @Published private(set) var groupInviteStatuses: [String: [SharedTagGroupInviteStatusRecord]] = [:]
+    @Published private(set) var isGroupInviteStatusVisible: Bool = false
     @Published private(set) var localTags: [LocalTagSummary] = []
     @Published private(set) var localTagAssignments: [Int64: Set<Int64>] = [:]
     @Published private(set) var chatGptPersonalLinkSettings = ChatGptPersonalLinkSettings()
@@ -1752,7 +1754,28 @@ final class URLSaverAppModel: ObservableObject {
     }
 
     func createInviteForSharedTagGroup(remoteGroupID: String, role: SharedTagMemberRole) async -> SharedTagInviteCreationResult {
-        await services.sharedTagCloud.createGroupInvite(remoteGroupID: remoteGroupID, role: role)
+        let result = await services.sharedTagCloud.createGroupInvite(remoteGroupID: remoteGroupID, role: role)
+        if case .success = result {
+            _ = await refreshGroupInviteStatuses(remoteGroupID: remoteGroupID)
+        }
+        return result
+    }
+
+    func refreshGroupInviteStatuses(remoteGroupID: String) async -> SharedTagGroupInviteListingResult {
+        let result = await services.sharedTagCloud.listGroupInvites(remoteGroupID: remoteGroupID)
+        if case .success(let records) = result {
+            groupInviteStatuses[remoteGroupID] = records
+            // A successful listing always shows the section, even with zero
+            // invites, so owners can confirm that no invite exists.
+            isGroupInviteStatusVisible = true
+        } else {
+            // Hide the invite status section quietly when the RPC is not
+            // available (server migration pending) or the call failed;
+            // sync and other management features stay unaffected.
+            groupInviteStatuses[remoteGroupID] = nil
+            isGroupInviteStatusVisible = false
+        }
+        return result
     }
 
     func renameSharedTagGroup(remoteGroupID: String, name: String) async -> Bool {

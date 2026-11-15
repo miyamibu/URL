@@ -211,6 +211,8 @@ import jp.mimac.urlsaver.domain.CreateSharedTagGroupResult
 import jp.mimac.urlsaver.domain.SharedTagNameValidationError
 import jp.mimac.urlsaver.domain.SharedTagMemberRole
 import jp.mimac.urlsaver.domain.SharedTagGroupInviteCreationResult
+import jp.mimac.urlsaver.domain.SharedTagGroupInviteListingResult
+import jp.mimac.urlsaver.domain.SharedTagGroupInviteStatus
 import jp.mimac.urlsaver.domain.SharedTagGroupMemberRecord
 import jp.mimac.urlsaver.domain.SharedTagGroupMutationResult
 import jp.mimac.urlsaver.domain.SharedTagGroupRecord
@@ -1171,6 +1173,70 @@ private fun MainScreen(
         }
     }
 
+    var inviteStatusItems by remember { mutableStateOf<List<SharedTagGroupInviteStatusItem>>(emptyList()) }
+    var inviteStatusVisible by remember { mutableStateOf(false) }
+    var inviteStatusLoading by remember { mutableStateOf(false) }
+    var inviteStatusError by remember { mutableStateOf<String?>(null) }
+
+    fun refreshSelectedGroupInviteStatus() {
+        val group = selectedSharedTagGroup ?: return
+        scope.launch {
+            inviteStatusLoading = true
+            when (val result = tagViewModel.listGroupInvites(group.id)) {
+                is SharedTagGroupInviteListingResult.Success -> {
+                    inviteStatusItems = result.invites.mapNotNull { invite ->
+                        val createdAt = parseIsoTimestampToEpochMillis(invite.createdAt) ?: return@mapNotNull null
+                        val expiresAt = parseIsoTimestampToEpochMillis(invite.expiresAt) ?: return@mapNotNull null
+                        SharedTagGroupInviteStatusItem(
+                            role = when (invite.role.lowercase()) {
+                                "viewer" -> SharedTagMemberRole.VIEWER
+                                else -> SharedTagMemberRole.EDITOR
+                            },
+                            status = invite.status,
+                            createdAtEpochMillis = createdAt,
+                            expiresAtEpochMillis = expiresAt,
+                        )
+                    }
+                    inviteStatusVisible = true
+                    inviteStatusError = null
+                }
+                SharedTagGroupInviteListingResult.AuthRequired -> {
+                    inviteStatusVisible = false
+                    inviteStatusError = null
+                }
+                SharedTagGroupInviteListingResult.OwnerOnly -> {
+                    inviteStatusVisible = false
+                    inviteStatusError = null
+                }
+                SharedTagGroupInviteListingResult.Unavailable -> {
+                    // Server migration not applied yet (or request failed):
+                    // keep the invite status section hidden without breaking
+                    // sync or other management features.
+                    inviteStatusVisible = false
+                    inviteStatusError = null
+                }
+                is SharedTagGroupInviteListingResult.Failure -> {
+                    inviteStatusVisible = false
+                    inviteStatusError = null
+                }
+            }
+            inviteStatusLoading = false
+        }
+    }
+
+    LaunchedEffect(selectedSharedTagGroupId) {
+        if (selectedSharedTagGroupId == null) {
+            inviteStatusItems = emptyList()
+            inviteStatusVisible = false
+            inviteStatusError = null
+        } else {
+            // Owners get invite statuses on open; non-owners and any RPC
+            // failure keep the section hidden without affecting sync or
+            // other management features.
+            refreshSelectedGroupInviteStatus()
+        }
+    }
+
     fun createSelectedGroupInvite(role: SharedTagMemberRole) {
         val group = selectedSharedTagGroup ?: return
         scope.launch {
@@ -1202,6 +1268,9 @@ private fun MainScreen(
                     result.message,
                     duration = SnackbarDuration.Short,
                 )
+            }
+            if (selectedSharedTagGroupId != null) {
+                refreshSelectedGroupInviteStatus()
             }
         }
     }
@@ -1890,6 +1959,11 @@ private fun MainScreen(
                             onAddTag = { addTagToSelectedGroup(it) },
                             onRemoveTag = { pendingGroupAction = GroupActionConfirmation.RemoveTag(it) },
                             onCreateInvite = { createSelectedGroupInvite(it) },
+                            inviteStatusItems = inviteStatusItems,
+                            inviteStatusVisible = inviteStatusVisible,
+                            inviteStatusLoading = inviteStatusLoading,
+                            inviteStatusError = inviteStatusError,
+                            onOpenInviteStatus = { refreshSelectedGroupInviteStatus() },
                             onRenameGroup = {
                                 groupRenameDialogState = SharedTagDialogUiState(
                                     visible = true,
@@ -3728,6 +3802,11 @@ private fun SharedTagGroupDetailContent(
     onAddTag: (Long) -> Unit,
     onRemoveTag: (SharedTagGroupTagRecord) -> Unit,
     onCreateInvite: (SharedTagMemberRole) -> Unit,
+    inviteStatusItems: List<SharedTagGroupInviteStatusItem>,
+    inviteStatusVisible: Boolean,
+    inviteStatusLoading: Boolean,
+    inviteStatusError: String?,
+    onOpenInviteStatus: () -> Unit,
     onRenameGroup: () -> Unit,
     onDeleteGroup: () -> Unit,
     onChangeMemberRole: (SharedTagGroupMemberRecord, SharedTagMemberRole) -> Unit,
@@ -3798,9 +3877,14 @@ private fun SharedTagGroupDetailContent(
                         groupTags = groupTags,
                         addableTags = addableTags,
                         tagUrlCounts = tagUrlCounts,
+                        inviteStatusItems = inviteStatusItems,
+                        inviteStatusVisible = inviteStatusVisible,
+                        inviteStatusLoading = inviteStatusLoading,
+                        inviteStatusError = inviteStatusError,
                         onAddTag = onAddTag,
                         onRemoveTag = onRemoveTag,
                         onCreateInvite = onCreateInvite,
+                        onOpenInviteStatus = onOpenInviteStatus,
                         onDeleteGroup = onDeleteGroup,
                     )
                 }
@@ -4107,9 +4191,14 @@ private fun GroupManagePanel(
     groupTags: List<SharedTagGroupTagRecord>,
     addableTags: List<TagWithCount>,
     tagUrlCounts: Map<Long, Int>,
+    inviteStatusItems: List<SharedTagGroupInviteStatusItem>,
+    inviteStatusVisible: Boolean,
+    inviteStatusLoading: Boolean,
+    inviteStatusError: String?,
     onAddTag: (Long) -> Unit,
     onRemoveTag: (SharedTagGroupTagRecord) -> Unit,
     onCreateInvite: (SharedTagMemberRole) -> Unit,
+    onOpenInviteStatus: () -> Unit,
     onDeleteGroup: () -> Unit,
 ) {
     var contentMode by rememberSaveable(groupId) { mutableStateOf(GroupManageContentMode.ROLE_GUIDE) }
@@ -4145,6 +4234,14 @@ private fun GroupManagePanel(
                     modifier = Modifier.weight(1f),
                 )
             }
+            if (inviteStatusVisible) {
+                GroupManageActionButton(
+                    text = "招待の状態",
+                    enabled = isOwner,
+                    onClick = onOpenInviteStatus,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
             if (!isOwner) {
                 Text(
                     text = "招待リンクを作成できるのはグループオーナーだけです。",
@@ -4165,6 +4262,15 @@ private fun GroupManagePanel(
                         tagUrlCounts = tagUrlCounts,
                         onAddTag = onAddTag,
                         onRemoveTag = onRemoveTag,
+                        onBackToRoleGuide = { contentMode = GroupManageContentMode.ROLE_GUIDE },
+                    )
+                }
+                GroupManageContentMode.INVITE_STATUS -> {
+                    GroupInviteStatusContent(
+                        inviteStatusItems = inviteStatusItems,
+                        inviteStatusVisible = inviteStatusVisible,
+                        inviteStatusLoading = inviteStatusLoading,
+                        inviteStatusError = inviteStatusError,
                         onBackToRoleGuide = { contentMode = GroupManageContentMode.ROLE_GUIDE },
                     )
                 }
@@ -4242,9 +4348,126 @@ private fun GroupTagManagementContent(
     }
 }
 
+private data class SharedTagGroupInviteStatusItem(
+    val role: SharedTagMemberRole,
+    val status: SharedTagGroupInviteStatus,
+    val createdAtEpochMillis: Long,
+    val expiresAtEpochMillis: Long,
+)
+
+private fun parseIsoTimestampToEpochMillis(raw: String): Long? {
+    return runCatching { java.time.Instant.parse(raw).toEpochMilli() }.getOrNull()
+}
+
+private fun inviteStatusLabel(status: SharedTagGroupInviteStatus): String {
+    return when (status) {
+        SharedTagGroupInviteStatus.VALID -> "有効"
+        SharedTagGroupInviteStatus.USED -> "参加済み"
+        SharedTagGroupInviteStatus.EXPIRED -> "期限切れ"
+        SharedTagGroupInviteStatus.REVOKED -> "取消済み"
+        SharedTagGroupInviteStatus.UNKNOWN -> "不明"
+    }
+}
+
+@Composable
+private fun GroupInviteStatusContent(
+    inviteStatusItems: List<SharedTagGroupInviteStatusItem>,
+    inviteStatusVisible: Boolean,
+    inviteStatusLoading: Boolean,
+    inviteStatusError: String?,
+    onBackToRoleGuide: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text("招待の状態", style = MaterialTheme.typography.titleSmall)
+            TextButton(onClick = onBackToRoleGuide) {
+                Text("権限の違いに戻る")
+            }
+        }
+        if (!inviteStatusVisible) {
+            Text(
+                text = "招待の状態は現在表示できません。",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else if (inviteStatusLoading) {
+            Text(
+                text = "招待の状態を確認しています…",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else if (inviteStatusError != null) {
+            Text(
+                text = inviteStatusError,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else if (inviteStatusItems.isEmpty()) {
+            Text(
+                text = "このグループにはまだ招待がありません。",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            Text("発行済みの招待ごとの状態と有効期限です。", style = MaterialTheme.typography.bodySmall)
+            inviteStatusItems.forEachIndexed { index, item ->
+                val createdLabel = formatTimestamp(item.createdAtEpochMillis)
+                val expiresLabel = formatTimestamp(item.expiresAtEpochMillis)
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = "${index + 1}. ${inviteRoleLabel(item.role)}",
+                                style = MaterialTheme.typography.titleSmall,
+                            )
+                            Text(
+                                text = inviteStatusLabel(item.status),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = when (item.status) {
+                                    SharedTagGroupInviteStatus.VALID -> MaterialTheme.colorScheme.primary
+                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            )
+                        }
+                        Text(
+                            text = "作成: $createdLabel　有効期限: $expiresLabel",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun inviteRoleLabel(role: SharedTagMemberRole): String {
+    return when (role) {
+        SharedTagMemberRole.EDITOR -> "編集者招待"
+        SharedTagMemberRole.VIEWER -> "閲覧者招待"
+        SharedTagMemberRole.OWNER -> "オーナー招待"
+    }
+}
+
 private enum class GroupManageContentMode {
     ROLE_GUIDE,
     TAG_MANAGEMENT,
+    INVITE_STATUS,
 }
 
 private fun memberLabel(member: SharedTagGroupMemberRecord): String {

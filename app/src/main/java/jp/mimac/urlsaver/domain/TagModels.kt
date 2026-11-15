@@ -191,6 +191,35 @@ sealed interface SharedTagGroupInviteCreationResult {
     data class Failure(val message: String) : SharedTagGroupInviteCreationResult
 }
 
+enum class SharedTagGroupInviteStatus {
+    VALID,
+    USED,
+    EXPIRED,
+    REVOKED,
+    UNKNOWN,
+}
+
+data class SharedTagGroupInviteRecord(
+    val remoteGroupId: String,
+    val role: String,
+    val createdAt: String,
+    val expiresAt: String,
+    val revokedAt: String? = null,
+    val claimedAt: String? = null,
+    val status: SharedTagGroupInviteStatus,
+)
+
+sealed interface SharedTagGroupInviteListingResult {
+    data class Success(
+        val invites: List<SharedTagGroupInviteRecord>,
+    ) : SharedTagGroupInviteListingResult
+
+    data object AuthRequired : SharedTagGroupInviteListingResult
+    data object OwnerOnly : SharedTagGroupInviteListingResult
+    data object Unavailable : SharedTagGroupInviteListingResult
+    data class Failure(val message: String) : SharedTagGroupInviteListingResult
+}
+
 sealed interface SharedTagInvitePreviewResult {
     data class Success(
         val displayName: String,

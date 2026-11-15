@@ -32,6 +32,7 @@ import jp.mimac.urlsaver.data.SharedTagSyncCoordinator
 import jp.mimac.urlsaver.data.SharedTagMemberEntity
 import jp.mimac.urlsaver.data.SharedTagNotificationCleaner
 import jp.mimac.urlsaver.data.SharedTagSyncRemoteConfig
+import jp.mimac.urlsaver.data.SharedTagGroupEntity
 import jp.mimac.urlsaver.data.SharedTagSyncRemoteDataSource
 import jp.mimac.urlsaver.data.SharedTagSyncScheduler
 import jp.mimac.urlsaver.data.TagEntity
@@ -51,7 +52,10 @@ import jp.mimac.urlsaver.domain.LaunchStandardPlan
 import jp.mimac.urlsaver.domain.PreviewSharedTagInviteResponse
 import jp.mimac.urlsaver.domain.MetadataState
 import jp.mimac.urlsaver.domain.PullSharedTagSnapshotResponse
+import jp.mimac.urlsaver.domain.RemoteSharedTagGroupInviteStatus
 import jp.mimac.urlsaver.domain.RecordState
+import jp.mimac.urlsaver.domain.SharedTagGroupInviteListingResult
+import jp.mimac.urlsaver.domain.SharedTagGroupInviteStatus
 import jp.mimac.urlsaver.domain.SharedTagMemberRole
 import jp.mimac.urlsaver.domain.SharedTagMemberStatus
 import jp.mimac.urlsaver.domain.SharedTagInviteCreationResult
@@ -97,6 +101,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.IOException
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -924,7 +929,7 @@ class TagRepositoryTest {
 
         assertTrue(result is SharedTagInviteCreationResult.Success)
         assertEquals(
-            "https://rinbam-app.miyamibu.chatgpt.site/invite/invite-token",
+            "https://miyamibu.xyz/invite/invite-token",
             (result as SharedTagInviteCreationResult.Success).inviteUrl,
         )
     }
@@ -1301,6 +1306,152 @@ class TagRepositoryTest {
                 updatedAt = createdAt,
             ),
         )
+    }
+
+    private suspend fun seedLocalGroup(
+        authUserId: String,
+        remoteGroupId: String = "remote-group-1",
+    ): Long {
+        db.sharedTagSyncDao().upsertGroups(
+            listOf(
+                SharedTagGroupEntity(
+                    authUserId = authUserId,
+                    remoteGroupId = remoteGroupId,
+                    name = "Group",
+                    currentUserRole = SharedTagMemberRole.OWNER,
+                    deletedAt = null,
+                    lastSyncedAt = clock.nowEpochMillis(),
+                ),
+            ),
+        )
+        return db.sharedTagSyncDao().findGroupByRemoteId(authUserId, remoteGroupId)?.id
+            ?: error("seeded group not found")
+    }
+
+    @Test
+    fun listGroupInvites_mapsRemoteInviteStatusesWithoutTokenMaterial() = runBlocking {
+        val authUserId = "invite-list-user"
+        authProvider.updateSession(
+            SharedTagAuthSession(
+                authUserId = authUserId,
+                accessToken = "token",
+            ),
+        )
+        val localGroupId = seedLocalGroup(authUserId)
+        remote.groupInvites = listOf(
+            RemoteSharedTagGroupInviteStatus(
+                groupId = "remote-group-1",
+                role = "editor",
+                createdAt = "2026-11-14T00:00:00Z",
+                expiresAt = "2026-11-21T00:00:00Z",
+                revokedAt = null,
+                claimedAt = null,
+                status = "valid",
+            ),
+            RemoteSharedTagGroupInviteStatus(
+                groupId = "remote-group-1",
+                role = "viewer",
+                createdAt = "2026-11-13T00:00:00Z",
+                expiresAt = "2026-11-20T00:00:00Z",
+                revokedAt = "2026-11-14T01:00:00Z",
+                claimedAt = null,
+                status = "revoked",
+            ),
+            RemoteSharedTagGroupInviteStatus(
+                groupId = "remote-group-1",
+                role = "editor",
+                createdAt = "2026-11-12T00:00:00Z",
+                expiresAt = "2026-11-19T00:00:00Z",
+                revokedAt = null,
+                claimedAt = "2026-11-13T12:00:00Z",
+                status = "used",
+            ),
+            RemoteSharedTagGroupInviteStatus(
+                groupId = "remote-group-1",
+                role = "viewer",
+                createdAt = "2026-11-01T00:00:00Z",
+                expiresAt = "2026-11-08T00:00:00Z",
+                revokedAt = null,
+                claimedAt = null,
+                status = "expired",
+            ),
+        )
+
+        val result = repository.listGroupInvites(localGroupId)
+
+        assertTrue(result is SharedTagGroupInviteListingResult.Success)
+        val invites = (result as SharedTagGroupInviteListingResult.Success).invites
+        assertEquals(4, invites.size)
+        assertEquals(SharedTagGroupInviteStatus.VALID, invites[0].status)
+        assertEquals(SharedTagGroupInviteStatus.REVOKED, invites[1].status)
+        assertEquals(SharedTagGroupInviteStatus.USED, invites[2].status)
+        assertEquals(SharedTagGroupInviteStatus.EXPIRED, invites[3].status)
+        assertEquals("editor", invites[0].role)
+        assertEquals("viewer", invites[1].role)
+        assertEquals("2026-11-21T00:00:00Z", invites[0].expiresAt)
+        assertEquals("2026-11-14T01:00:00Z", invites[1].revokedAt)
+        assertEquals("2026-11-13T12:00:00Z", invites[2].claimedAt)
+    }
+
+    @Test
+    fun listGroupInvites_mapsForbiddenToOwnerOnlyAnd404ToUnavailable() = runBlocking {
+        val authUserId = "invite-list-error-user"
+        authProvider.updateSession(
+            SharedTagAuthSession(
+                authUserId = authUserId,
+                accessToken = "token",
+            ),
+        )
+        val localGroupId = seedLocalGroup(authUserId)
+
+        remote.groupInviteError = IOException("Supabase RPC failed (404): not found")
+        assertEquals(
+            SharedTagGroupInviteListingResult.Unavailable,
+            repository.listGroupInvites(localGroupId),
+        )
+
+        remote.groupInviteError = IOException("Supabase RPC failed (400): forbidden")
+        assertEquals(
+            SharedTagGroupInviteListingResult.OwnerOnly,
+            repository.listGroupInvites(localGroupId),
+        )
+
+        remote.groupInviteError = IOException("Supabase RPC failed (400): auth_required")
+        assertEquals(
+            SharedTagGroupInviteListingResult.AuthRequired,
+            repository.listGroupInvites(localGroupId),
+        )
+
+        remote.groupInviteError = null
+        remote.groupInvites = emptyList()
+        assertEquals(
+            SharedTagGroupInviteListingResult.Success(emptyList()),
+            repository.listGroupInvites(localGroupId),
+        )
+    }
+
+    @Test
+    fun listGroupInvites_requiresSignInAndKnownLocalGroup() = runBlocking {
+        authProvider.updateSession(
+            SharedTagAuthSession(
+                authUserId = "invite-list-signed-in-user",
+                accessToken = "token",
+            ),
+        )
+        // Unknown local group id: the repository reports unavailable without
+        // calling the RPC so sync and other management features stay intact.
+        assertEquals(
+            SharedTagGroupInviteListingResult.Unavailable,
+            repository.listGroupInvites(999L),
+        )
+        assertEquals(0, remote.groupInviteListCallCount)
+
+        authProvider.updateSession(null)
+        assertEquals(
+            SharedTagGroupInviteListingResult.AuthRequired,
+            repository.listGroupInvites(1L),
+        )
+        assertEquals(0, remote.groupInviteListCallCount)
     }
 
     private fun createRepository(
@@ -1784,6 +1935,9 @@ class TagRepositoryTest {
         var allowPullSnapshot: CompletableDeferred<Unit>? = null
         var pullSnapshotCallCount: Int = 0
         var applyOpsCallCount: Int = 0
+        var groupInvites: List<RemoteSharedTagGroupInviteStatus> = emptyList()
+        var groupInviteError: Throwable? = null
+        var groupInviteListCallCount: Int = 0
 
         override suspend fun applyOps(
             session: SharedTagAuthSession,
@@ -1823,6 +1977,15 @@ class TagRepositoryTest {
             return PreviewSharedTagInviteResponse(
                 tagName = "joined-tag",
             )
+        }
+
+        override suspend fun listGroupInvites(
+            session: SharedTagAuthSession,
+            remoteGroupId: String,
+        ): List<RemoteSharedTagGroupInviteStatus> {
+            groupInviteListCallCount += 1
+            groupInviteError?.let { throw it }
+            return groupInvites
         }
 
         override suspend fun acceptInvite(

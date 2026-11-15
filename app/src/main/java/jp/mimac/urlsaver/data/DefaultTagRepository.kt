@@ -9,6 +9,9 @@ import jp.mimac.urlsaver.domain.LinkedIdentityProviderRefreshFailure
 import jp.mimac.urlsaver.domain.LinkedIdentityProviderRefreshResult
 import jp.mimac.urlsaver.domain.SharedTagCloudState
 import jp.mimac.urlsaver.domain.SharedTagGroupInviteCreationResult
+import jp.mimac.urlsaver.domain.SharedTagGroupInviteListingResult
+import jp.mimac.urlsaver.domain.SharedTagGroupInviteRecord
+import jp.mimac.urlsaver.domain.SharedTagGroupInviteStatus
 import jp.mimac.urlsaver.domain.SharedTagGroupMemberRecord
 import jp.mimac.urlsaver.domain.SharedTagGroupMutationResult
 import jp.mimac.urlsaver.domain.SharedTagGroupRecord
@@ -1242,6 +1245,53 @@ class DefaultTagRepository(
                 SharedTagGroupInviteCreationResult.OwnerOnly
             } else {
                 SharedTagGroupInviteCreationResult.Failure(message.ifBlank { "グループ招待リンクを作成できませんでした" })
+            }
+        }
+    }
+
+    override suspend fun listGroupInvites(groupId: Long): SharedTagGroupInviteListingResult =
+        withAccountOperation(blockedResult = { SharedTagGroupInviteListingResult.AuthRequired }) {
+            listGroupInvitesWithinFence(groupId)
+        }
+
+    private suspend fun listGroupInvitesWithinFence(groupId: Long): SharedTagGroupInviteListingResult {
+        val session = currentSyncSessionOrNull() ?: return SharedTagGroupInviteListingResult.AuthRequired
+        val remoteGroupId = syncDao.findLocalGroupById(session.authUserId, groupId)?.remoteGroupId
+            ?: return SharedTagGroupInviteListingResult.Unavailable
+        return runCatching {
+            val invites = remoteDataSource.listGroupInvites(session, remoteGroupId)
+            SharedTagGroupInviteListingResult.Success(
+                invites = invites.map { invite ->
+                    SharedTagGroupInviteRecord(
+                        remoteGroupId = invite.groupId,
+                        role = invite.role,
+                        createdAt = invite.createdAt,
+                        expiresAt = invite.expiresAt,
+                        revokedAt = invite.revokedAt,
+                        claimedAt = invite.claimedAt,
+                        status = when (invite.status.lowercase()) {
+                            "valid" -> SharedTagGroupInviteStatus.VALID
+                            "used" -> SharedTagGroupInviteStatus.USED
+                            "expired" -> SharedTagGroupInviteStatus.EXPIRED
+                            "revoked" -> SharedTagGroupInviteStatus.REVOKED
+                            else -> SharedTagGroupInviteStatus.UNKNOWN
+                        },
+                    )
+                },
+            )
+        }.getOrElse { error ->
+            val message = error.message.orEmpty()
+            when {
+                message.contains("forbidden", ignoreCase = true) ->
+                    SharedTagGroupInviteListingResult.OwnerOnly
+                message.contains("auth_required", ignoreCase = true) ->
+                    SharedTagGroupInviteListingResult.AuthRequired
+                // A 404 from an RPC means the server migration is not applied
+                // yet; the invite status section stays hidden without breaking
+                // sync or other management features.
+                message.contains("404", ignoreCase = true) ->
+                    SharedTagGroupInviteListingResult.Unavailable
+                else -> SharedTagGroupInviteListingResult.Failure(message.ifBlank { "招待の状態を取得できませんでした" })
             }
         }
     }

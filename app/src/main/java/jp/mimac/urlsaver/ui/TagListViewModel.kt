@@ -6,6 +6,7 @@ import jp.mimac.urlsaver.data.TagRepository
 import jp.mimac.urlsaver.domain.CreateSharedTagGroupResult
 import jp.mimac.urlsaver.domain.CreateTagResult
 import jp.mimac.urlsaver.domain.SharedTagGroupInviteCreationResult
+import jp.mimac.urlsaver.domain.SharedTagGroupInviteListingResult
 import jp.mimac.urlsaver.domain.SharedTagGroupMemberRecord
 import jp.mimac.urlsaver.domain.SharedTagGroupMutationResult
 import jp.mimac.urlsaver.domain.SharedTagGroupRecord
@@ -62,6 +63,10 @@ class TagListViewModel(
         role: String,
     ): SharedTagGroupInviteCreationResult {
         return tagRepository.createGroupInviteLink(groupId, role)
+    }
+
+    suspend fun listGroupInvites(groupId: Long): SharedTagGroupInviteListingResult {
+        return tagRepository.listGroupInvites(groupId)
     }
 
     suspend fun renameGroup(groupId: Long, name: String): SharedTagGroupMutationResult {

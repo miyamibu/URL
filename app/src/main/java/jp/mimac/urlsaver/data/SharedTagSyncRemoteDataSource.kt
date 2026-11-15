@@ -7,6 +7,7 @@ import jp.mimac.urlsaver.domain.CreateSharedTagGroupResponse
 import jp.mimac.urlsaver.domain.CreateSharedTagInviteResponse
 import jp.mimac.urlsaver.domain.PreviewSharedTagInviteResponse
 import jp.mimac.urlsaver.domain.PullSharedTagSnapshotResponse
+import jp.mimac.urlsaver.domain.RemoteSharedTagGroupInviteStatus
 import jp.mimac.urlsaver.domain.SharedTagGroupMutationResponse
 import jp.mimac.urlsaver.domain.SharedTagSyncOperation
 import jp.mimac.urlsaver.domain.TransferSharedTagOwnershipResponse
@@ -95,6 +96,17 @@ interface SharedTagSyncRemoteDataSource {    suspend fun applyOps(
         userId: String,
     ): SharedTagGroupMutationResponse = throw UnsupportedOperationException("Shared tag groups are not supported by this data source.")
 
+    /**
+     * Read-only invite status listing (server migration 20261115120000).
+     * Implementations backed by a request-aware server return per-invite
+     * metadata without token material; defaults keep data sources for
+     * request-unaware servers silent by reporting no invites.
+     */
+    suspend fun listGroupInvites(
+        session: SharedTagAuthSession,
+        remoteGroupId: String,
+    ): List<RemoteSharedTagGroupInviteStatus> = emptyList()
+
     suspend fun upsertSharedProfile(
         session: SharedTagAuthSession,
         displayName: String,
@@ -163,7 +175,7 @@ data class SharedTagSyncRemoteConfig(
         get() = inviteLinkBaseUrl.trim().trimEnd('/').ifBlank { DEFAULT_INVITE_LINK_BASE_URL }
 
     companion object {
-        const val DEFAULT_INVITE_LINK_BASE_URL = "https://rinbam-app.miyamibu.chatgpt.site"
+        const val DEFAULT_INVITE_LINK_BASE_URL = "https://miyamibu.xyz"
     }
 }
 
@@ -399,6 +411,20 @@ class SupabaseSharedTagSyncRemoteDataSource(
                 path = "/rest/v1/rpc/remove_shared_tag_group_member",
                 session = session,
                 requestBody = json.encodeToString(mapOf("p_group_id" to remoteGroupId, "p_user_id" to userId)),
+            )
+        }
+        return json.decodeFromString(response)
+    }
+
+    override suspend fun listGroupInvites(
+        session: SharedTagAuthSession,
+        remoteGroupId: String,
+    ): List<RemoteSharedTagGroupInviteStatus> {
+        val response = withContext(Dispatchers.IO) {
+            executeRpc(
+                path = "/rest/v1/rpc/list_shared_tag_group_invites",
+                session = session,
+                requestBody = json.encodeToString(mapOf("p_group_id" to remoteGroupId)),
             )
         }
         return json.decodeFromString(response)

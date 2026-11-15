@@ -193,3 +193,14 @@ data class TransferSharedTagOwnershipResponse(
     @SerialName("previous_owner_user_id") val previousOwnerUserId: String,
     @SerialName("new_owner_user_id") val newOwnerUserId: String,
 )
+
+@Serializable
+data class RemoteSharedTagGroupInviteStatus(
+    @SerialName("group_id") val groupId: String,
+    val role: String,
+    @SerialName("created_at") val createdAt: String,
+    @SerialName("expires_at") val expiresAt: String,
+    @SerialName("revoked_at") val revokedAt: String? = null,
+    @SerialName("claimed_at") val claimedAt: String? = null,
+    val status: String,
+)

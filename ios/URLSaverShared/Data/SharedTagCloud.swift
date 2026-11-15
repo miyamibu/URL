@@ -1089,6 +1089,18 @@ private struct SharedTagSyncRemoteDataSource {
         )
     }
 
+    func listGroupInvites(
+        session: SharedTagAuthSession,
+        remoteGroupID: String
+    ) async throws -> [RemoteSharedTagGroupInviteStatus] {
+        let data = try await executeRPC(
+            path: "/rest/v1/rpc/list_shared_tag_group_invites",
+            session: session,
+            body: GroupPayload(groupID: remoteGroupID)
+        )
+        return try makeSharedTagCloudDecoder().decode([RemoteSharedTagGroupInviteStatus].self, from: data)
+    }
+
     func upsertSharedProfile(session: SharedTagAuthSession, displayName: String) async throws {
         _ = try await executeRPC(
             path: "/rest/v1/rpc/upsert_my_shared_profile",
@@ -4267,6 +4279,72 @@ final class SharedTagCloudService: @unchecked Sendable {
         "\(config.inviteLinkBaseURL)/invite/\(inviteToken)"
     }
 
+    func listGroupInvites(remoteGroupID: String) async -> SharedTagGroupInviteListingResult {
+        let authUserID = (try? sessionStore.load())?.authUserID
+        return await accountOperationGate.withAccountOperation(
+            authUserID: authUserID,
+            blocked: .authRequired
+        ) { [self] in
+            await listGroupInvitesWithinAccountOperation(remoteGroupID: remoteGroupID)
+        }
+    }
+
+    private func listGroupInvitesWithinAccountOperation(
+        remoteGroupID: String
+    ) async -> SharedTagGroupInviteListingResult {
+        guard config.isConfigured else {
+            return .unavailable
+        }
+        guard let session = try? sessionStore.load() else {
+            return .authRequired
+        }
+        do {
+            guard let group = try store.loadVisibleGroups(authUserID: session.authUserID)
+                .first(where: { $0.remoteGroupID == remoteGroupID })
+            else {
+                return .unavailable
+            }
+            guard group.currentUserRole == .owner else {
+                return .ownerOnly
+            }
+            let invites = try await syncRemoteDataSource.listGroupInvites(
+                session: session,
+                remoteGroupID: remoteGroupID
+            )
+            return .success(invites.map { invite in
+                SharedTagGroupInviteStatusRecord(
+                    remoteGroupID: invite.groupID,
+                    role: invite.role,
+                    createdAt: parseSupabaseISO8601Date(invite.createdAt),
+                    expiresAt: parseSupabaseISO8601Date(invite.expiresAt),
+                    revokedAt: invite.revokedAt.flatMap(parseSupabaseISO8601Date),
+                    claimedAt: invite.claimedAt.flatMap(parseSupabaseISO8601Date),
+                    status: {
+                        switch invite.status.lowercased() {
+                        case "valid": return .valid
+                        case "used": return .used
+                        case "expired": return .expired
+                        case "revoked": return .revoked
+                        default: return .unknown
+                        }
+                    }()
+                )
+            })
+        } catch let error as SharedTagCloudError {
+            // A 404 means the server migration is not applied yet: hide the
+            // invite status section without breaking sync or other features.
+            if case let .httpStatus(statusCode, _) = error, statusCode == 404 {
+                return .unavailable
+            }
+            if error.userMessage.contains("forbidden") {
+                return .ownerOnly
+            }
+            return .unavailable
+        } catch {
+            return .unavailable
+        }
+    }
+
     func previewInvite(inviteToken: String) async -> SharedTagInvitePreviewResult {
         guard config.isConfigured else {
             return .failure("共有タグクラウドの設定がありません")
@@ -5330,6 +5408,26 @@ private struct CreateSharedTagGroupInviteResponse: Decodable {
     enum CodingKeys: String, CodingKey {
         case inviteToken = "invite_token"
         case expiresAt = "expires_at"
+    }
+}
+
+struct RemoteSharedTagGroupInviteStatus: Decodable {
+    let groupID: String
+    let role: String
+    let createdAt: String
+    let expiresAt: String
+    let revokedAt: String?
+    let claimedAt: String?
+    let status: String
+
+    enum CodingKeys: String, CodingKey {
+        case groupID = "group_id"
+        case role
+        case createdAt = "created_at"
+        case expiresAt = "expires_at"
+        case revokedAt = "revoked_at"
+        case claimedAt = "claimed_at"
+        case status
     }
 }
 

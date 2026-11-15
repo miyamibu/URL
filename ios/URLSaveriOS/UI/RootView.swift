@@ -2858,6 +2858,12 @@ private struct SharedTagGroupScreen: View {
         .pickerStyle(.segmented)
         .tint(Color(hex: 0x855B76))
         .frame(width: cardWidth)
+        .task(id: group.remoteGroupID) {
+            // Owners get invite statuses on open; non-owners and any RPC
+            // failure keep the section hidden without affecting other tabs.
+            guard group.currentUserRole == .owner else { return }
+            _ = await model.refreshGroupInviteStatuses(remoteGroupID: group.remoteGroupID)
+        }
 
         switch selectedTab {
         case .manage:
@@ -2976,7 +2982,7 @@ private struct SharedTagGroupScreen: View {
                 AppActionButton(tone: .secondary, enabled: group.currentUserRole == .owner && !isWorking) {
                     createInvite(group: group, role: .viewer)
                 } label: {
-                    Text("閲覧招待")
+                    Text("閲覧者招待")
                         .font(.system(size: 13, weight: .bold, design: .rounded))
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
@@ -2985,6 +2991,16 @@ private struct SharedTagGroupScreen: View {
                     managementContent = .tagManagement
                 } label: {
                     Text("共有タグ")
+                        .font(.system(size: 13, weight: .bold, design: .rounded))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                }
+            }
+            if model.isGroupInviteStatusVisible && group.currentUserRole == .owner {
+                AppActionButton(tone: .secondary) {
+                    managementContent = .inviteStatus
+                } label: {
+                    Text("招待の状態")
                         .font(.system(size: 13, weight: .bold, design: .rounded))
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
@@ -3011,6 +3027,9 @@ private struct SharedTagGroupScreen: View {
             case .tagManagement:
                 Divider()
                 groupTagManagement(group: group, groupTags: groupTags, addableTags: addableTags)
+            case .inviteStatus:
+                Divider()
+                groupInviteStatus(group: group)
             }
             Divider()
             Text("危険な操作")
@@ -3106,6 +3125,72 @@ private struct SharedTagGroupScreen: View {
                 }
                 .padding(.vertical, 8)
             }
+        }
+    }
+
+    @ViewBuilder
+    private func groupInviteStatus(group: SharedTagGroupSummary) -> some View {
+        HStack {
+            Text("招待の状態")
+                .font(.system(size: 16, weight: .heavy))
+                .foregroundStyle(AppPalette.textPrimary)
+            Spacer(minLength: 0)
+            Button("権限の違いに戻る") {
+                managementContent = .roleGuide
+            }
+            .font(.system(size: 13, weight: .bold))
+        }
+        let records = model.groupInviteStatuses[group.remoteGroupID] ?? []
+        if records.isEmpty {
+            Text("このグループにはまだ招待がありません。")
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(AppPalette.textSecondary)
+        } else {
+            Text("発行済みの招待ごとの状態と有効期限です。")
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(AppPalette.textSecondary)
+            ForEach(Array(records.enumerated()), id: \.offset) { index, record in
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("\(index + 1). \(record.role == "viewer" ? "閲覧者招待" : "編集者招待")")
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundStyle(AppPalette.textPrimary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                        Text(inviteStatusMetaText(record))
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(AppPalette.textSecondary)
+                    }
+                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                    Spacer(minLength: 0)
+                    Text(inviteStatusLabel(record.status))
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundStyle(record.status == .valid ? AppPalette.primaryStrong : AppPalette.textSecondary)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+                .padding(.vertical, 8)
+            }
+        }
+    }
+
+    private func inviteStatusMetaText(_ record: SharedTagGroupInviteStatusRecord) -> String {
+        var parts: [String] = []
+        if let createdAt = record.createdAt {
+            parts.append("作成: \(DateFormatters.detailTimestamp.string(from: createdAt))")
+        }
+        if let expiresAt = record.expiresAt {
+            parts.append("有効期限: \(DateFormatters.detailTimestamp.string(from: expiresAt))")
+        }
+        return parts.joined(separator: "　")
+    }
+
+    private func inviteStatusLabel(_ status: SharedTagGroupInviteStatusKind) -> String {
+        switch status {
+        case .valid: return "有効"
+        case .used: return "参加済み"
+        case .expired: return "期限切れ"
+        case .revoked: return "取消済み"
+        case .unknown: return "不明"
         }
     }
 
@@ -3219,6 +3304,7 @@ private struct SharedTagGroupTagCard: View {
 private enum SharedTagGroupManagementContent {
     case roleGuide
     case tagManagement
+    case inviteStatus
 }
 
 private enum SharedTagGroupDetailTab: String, CaseIterable, Identifiable {

@@ -138,6 +138,32 @@ enum SharedTagInviteCreationResult: Equatable, Sendable {
     case failure(String)
 }
 
+enum SharedTagGroupInviteStatusKind: Equatable, Sendable {
+    case valid
+    case used
+    case expired
+    case revoked
+    case unknown
+}
+
+struct SharedTagGroupInviteStatusRecord: Equatable, Sendable {
+    let remoteGroupID: String
+    let role: String
+    let createdAt: Date?
+    let expiresAt: Date?
+    let revokedAt: Date?
+    let claimedAt: Date?
+    let status: SharedTagGroupInviteStatusKind
+}
+
+enum SharedTagGroupInviteListingResult: Equatable, Sendable {
+    case success([SharedTagGroupInviteStatusRecord])
+    case authRequired
+    case ownerOnly
+    case unavailable
+    case failure(String)
+}
+
 let maxSharedTagNameLength = 50
 let sharedTagNormalizationVersion = URLRules.normalizationContractVersion
 let sharedTagInviteRole = "editor"

@@ -9,6 +9,7 @@ import jp.mimac.urlsaver.domain.SharedTagInviteAcceptanceResult
 import jp.mimac.urlsaver.domain.SharedTagInviteCreationResult
 import jp.mimac.urlsaver.domain.SharedTagInvitePreviewResult
 import jp.mimac.urlsaver.domain.SharedTagGroupInviteCreationResult
+import jp.mimac.urlsaver.domain.SharedTagGroupInviteListingResult
 import jp.mimac.urlsaver.domain.SharedTagGroupMemberRecord
 import jp.mimac.urlsaver.domain.SharedTagGroupMutationResult
 import jp.mimac.urlsaver.domain.SharedTagGroupRecord
@@ -86,6 +87,8 @@ interface TagRepository {
     suspend fun removeTagFromGroup(groupId: Long, tagId: Long): Boolean = false
     suspend fun createGroupInviteLink(groupId: Long, role: String): SharedTagGroupInviteCreationResult =
         SharedTagGroupInviteCreationResult.Failure("グループ招待リンクを作成できませんでした")
+    suspend fun listGroupInvites(groupId: Long): SharedTagGroupInviteListingResult =
+        SharedTagGroupInviteListingResult.Unavailable
     suspend fun renameGroup(groupId: Long, name: String): SharedTagGroupMutationResult =
         SharedTagGroupMutationResult.Failure("グループ名を変更できませんでした")
     suspend fun deleteGroup(groupId: Long): SharedTagGroupMutationResult =
