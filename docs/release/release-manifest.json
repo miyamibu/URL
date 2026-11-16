@@ -4,14 +4,14 @@
   "android": {
     "applicationId": "jp.miyamibu.urlalbum",
     "versionName": "1.0.27",
-    "versionCode": 43,
+    "versionCode": 44,
     "source": "app/build.gradle.kts"
   },
   "ios": {
     "bundleId": "com.mibu.codebridge.ios",
     "shareExtensionBundleId": "com.mibu.codebridge.ios.share",
     "shortVersion": "1.0.27",
-    "build": 42,
+    "build": 43,
     "appPlist": "ios/URLSaveriOS/Info.plist",
     "shareExtensionPlist": "ios/URLSaverShareExtension/Info.plist",
     "project": "ios/URLSaveriOS.xcodeproj/project.pbxproj"
