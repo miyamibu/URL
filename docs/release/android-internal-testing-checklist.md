@@ -7,13 +7,13 @@ Prepare Android internal testing without Codex uploading to Play Console.
 
 - Android: `jp.miyamibu.urlalbum`, `versionName=1.0.27`, `versionCode=43`
 - iOS: `com.mibu.codebridge.ios`, `shortVersion=1.0.27`, `build=42`; share extension `com.mibu.codebridge.ios.share`
-- Supabase migration head: `20261013090000_auto_group_for_shared_tag_invite_accept.sql`
+- Supabase migration head: `20261115120000_list_shared_tag_group_invites.sql`
 
 ## Version and Identity
 
 - [ ] Check `app/build.gradle.kts`.
   - Expected: `applicationId = "jp.miyamibu.urlalbum"`.
-  - Expected current source: `versionName = "1.0.17"`, `versionCode = 21`.
+  - Expected current source: `versionName = "1.0.27"`, `versionCode = 43`.
   - Stop if: package name changes or version is not the intended release.
 
 ## Signing Config

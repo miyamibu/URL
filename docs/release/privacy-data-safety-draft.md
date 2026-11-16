@@ -1,13 +1,13 @@
 # Privacy And Data Safety Draft
 
 ## Goal
-現在の source baseline（Android `1.0.17 (versionCode=21)` / iOS `1.0.19 (build=21)`）の privacy / Data Safety 回答を、選択した release mode と照合できる状態にする。過去の提出証跡は履歴として残すが、現在の提出可否の証明には使わない。
+現在の source baseline（Android `1.0.27 (versionCode=43)` / iOS `1.0.27 (build=42)`）の privacy / Data Safety 回答を、選択した release mode と照合できる状態にする。過去の提出証跡は履歴として残すが、現在の提出可否の証明には使わない。
 
 ## Current source snapshot (manifest-backed)
 
 - Android: `jp.miyamibu.urlalbum`, `versionName=1.0.27`, `versionCode=43`
 - iOS: `com.mibu.codebridge.ios`, `shortVersion=1.0.27`, `build=42`; share extension `com.mibu.codebridge.ios.share`
-- Supabase migration head: `20261013090000_auto_group_for_shared_tag_invite_accept.sql`
+- Supabase migration head: `20261115120000_list_shared_tag_group_invites.sql`
 
 ## Release Assumption
 - Ads: disabled.

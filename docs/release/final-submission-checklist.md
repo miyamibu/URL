@@ -50,7 +50,7 @@ Status: BOTH_STORES_SUBMITTED_REVIEW_PENDING. Source commit `befc926df95b84537b2
 ## Current source snapshot (manifest-backed)
 - Android: `jp.miyamibu.urlalbum`, `versionName=1.0.27`, `versionCode=43`
 - iOS: `com.mibu.codebridge.ios`, `shortVersion=1.0.27`, `build=42`; share extension `com.mibu.codebridge.ios.share`
-- Supabase migration head: `20261013090000_auto_group_for_shared_tag_invite_accept.sql`
+- Supabase migration head: `20261115120000_list_shared_tag_group_invites.sql`
 - Machine-readable source: `docs/release/release-manifest.json`.
 - The dated provider and store records below are historical evidence and do not become current proof without a fresh recheck.
 - Current release/ops readiness tracker: `docs/release/launch-go-checklist.md`.

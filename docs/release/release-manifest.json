@@ -18,7 +18,7 @@
   },
   "supabase": {
     "migrationDirectory": "supabase/migrations",
-    "migrationHead": "20261013090000_auto_group_for_shared_tag_invite_accept.sql"
+    "migrationHead": "20261115120000_list_shared_tag_group_invites.sql"
   },
   "currentDocumentation": [
     "docs/release/repo-go-evidence.md",
