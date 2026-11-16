@@ -381,6 +381,33 @@ interface TagDao {
     )
     suspend fun getLocalOnlyTagsForEntry(entryId: Long): List<SharedTagRecord>
 
+    /**
+     * 項目C: 同一正規化ホストのエントリに付いている自作タグ（ローカル提案の SAME_DOMAIN 元データ）。
+     * 対象エントリ自身も含まれるため、呼び出し側で対象エントリの割り当て済みタグを除外する。
+     */
+    @Query(
+        """
+        SELECT
+            t.id AS id,
+            t.name AS name,
+            t.scope AS scope,
+            t.authUserId AS authUserId,
+            t.remoteTagId AS remoteTagId,
+            t.syncStatus AS syncStatus,
+            NULL AS currentUserRole
+        FROM tags AS t
+        INNER JOIN tag_url_cross_refs AS r ON r.tagId = t.id
+        INNER JOIN url_entries AS e ON e.id = r.entryId
+        WHERE e.normalizedHost = :normalizedHost
+          AND r.deletedAt IS NULL
+          AND t.deletedAt IS NULL
+          AND t.scope = 'LOCAL_ONLY'
+        GROUP BY t.id
+        ORDER BY t.name ASC
+        """
+    )
+    suspend fun getLocalOnlyTagsForHost(normalizedHost: String): List<SharedTagRecord>
+
     @Query(
         """
         SELECT r.*

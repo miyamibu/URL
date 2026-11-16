@@ -70,6 +70,9 @@ interface UrlRepository : MainListRepository {
     suspend fun backfillYouTubeAuthorNames(limit: Int = 50): Int = 0
 
     suspend fun loadEntry(entryId: Long): UrlEntryEntity?
+
+    /** 項目E: ウィジェット用の最近エントリ（既定は未対応）。 */
+    suspend fun loadRecentEntriesForWidget(limit: Int): List<RecentEntryWidgetProjection> = emptyList()
 }
 
 data class SaveTitleResult(

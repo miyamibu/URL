@@ -2,6 +2,8 @@ package jp.mimac.urlsaver.ui
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import jp.mimac.urlsaver.data.BackupRepository
+import jp.mimac.urlsaver.data.BackupRestoreResult
 import jp.mimac.urlsaver.data.ChatGptExportException
 import jp.mimac.urlsaver.data.ChatGptExportFailureReason
 import jp.mimac.urlsaver.data.ChatGptExportFormat
@@ -44,6 +46,23 @@ enum class AiPromptPreset(val label: String) {
     PLAN("計画（保存URL群から行動計画）"),
 }
 
+/**
+ * 項目A: バックアップ／復元のUI状態。
+ * バックアップは個人データを丸ごと含むため、文言は常に [BackupRepository.BACKUP_PERSONAL_DATA_WARNING]
+ * を使う（UI側で独自の言い換えをしない）。
+ */
+data class BackupUiState(
+    val isPreparingBackup: Boolean = false,
+    val isRestoring: Boolean = false,
+    val preparedBackupArchive: PreparedExportArchive? = null,
+    val backupError: String? = null,
+    val backupSuccessMessage: String? = null,
+    val lastRestoreResult: BackupRestoreResult? = null,
+) {
+    val isBackupBusy: Boolean
+        get() = isPreparingBackup || isRestoring || preparedBackupArchive != null
+}
+
 data class ChatGptExportUiState(
     val selectedTagIds: Set<Long> = emptySet(),
     val preview: ChatGptExportPreview? = null,
@@ -64,6 +83,7 @@ data class ChatGptExportUiState(
 
 class ExportViewModel(
     private val exportRepository: ExportRepository,
+    private val backupRepository: BackupRepository? = null,
 ) : ViewModel() {
 
     private val uiStateFlow = MutableStateFlow(ExportUiState())
@@ -77,6 +97,11 @@ class ExportViewModel(
 
     private val chatGptUiStateFlow = MutableStateFlow(ChatGptExportUiState())
     val chatGptUiState: StateFlow<ChatGptExportUiState> = chatGptUiStateFlow.asStateFlow()
+
+    private val backupUiStateFlow = MutableStateFlow(BackupUiState())
+    val backupUiState: StateFlow<BackupUiState> = backupUiStateFlow.asStateFlow()
+
+    private var backupPrepareJob: Job? = null
 
     private var chatGptPreviewJob: Job? = null
     private var chatGptPrepareJob: Job? = null
@@ -179,6 +204,101 @@ class ExportViewModel(
 
     fun releaseAllStandardPreparedArchives() {
         standardPreparedArchives.toList().forEach(::releaseStandardPreparedArchive)
+    }
+
+    /**
+     * 項目A: バックアップZIPを準備する。個人データ警告の表示はUI側の責務。
+     * 成功したら [releasePreparedBackupArchive] が呼ばれるまで準備済みアーカイブを保持する。
+     */
+    fun requestBackup() {
+        val repository = backupRepository ?: return
+        if (backupUiStateFlow.value.isBackupBusy) return
+        backupPrepareJob?.cancel()
+        backupUiStateFlow.value = backupUiStateFlow.value.copy(
+            isPreparingBackup = true,
+            backupError = null,
+            backupSuccessMessage = null,
+            preparedBackupArchive = null,
+        )
+        backupPrepareJob = viewModelScope.launch {
+            try {
+                val archive = repository.prepareBackup()
+                backupUiStateFlow.value = backupUiStateFlow.value.copy(
+                    isPreparingBackup = false,
+                    preparedBackupArchive = archive,
+                )
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (error: Exception) {
+                backupUiStateFlow.value = backupUiStateFlow.value.copy(
+                    isPreparingBackup = false,
+                    preparedBackupArchive = null,
+                    backupError = error.message ?: BACKUP_PREPARE_FAILED_MESSAGE,
+                )
+            }
+        }
+    }
+
+    /** 項目A: 準備済みバックアップアーカイブを破棄する（保存完了・キャンセル・画面破棄の全経路で呼ぶ）。 */
+    fun releasePreparedBackupArchive(archive: PreparedExportArchive) {
+        backupRepository ?: return
+        if (backupUiStateFlow.value.preparedBackupArchive == archive) {
+            backupUiStateFlow.value = backupUiStateFlow.value.copy(
+                preparedBackupArchive = null,
+                isPreparingBackup = false,
+            )
+        }
+        backupRepository.releasePreparedArchive(archive)
+    }
+
+    /** 項目A: 準備済みバックアップの保存が完了したときの成功文言。 */
+    fun markBackupSaved(archive: PreparedExportArchive) {
+        backupUiStateFlow.value = backupUiStateFlow.value.copy(
+            backupSuccessMessage = "${archive.fileName} を保存しました",
+            backupError = null,
+        )
+        releasePreparedBackupArchive(archive)
+    }
+
+    /** 項目A: バックアップファイルから現在のデータへマージ復元する。 */
+    fun restoreBackup(input: java.io.InputStream, onFinished: () -> Unit = {}) {
+        val repository = backupRepository ?: return
+        if (backupUiStateFlow.value.isBackupBusy) return
+        backupPrepareJob?.cancel()
+        backupUiStateFlow.value = backupUiStateFlow.value.copy(
+            isRestoring = true,
+            backupError = null,
+            backupSuccessMessage = null,
+        )
+        viewModelScope.launch {
+            try {
+                val result = repository.restoreBackup(input)
+                backupUiStateFlow.value = backupUiStateFlow.value.copy(
+                    isRestoring = false,
+                    lastRestoreResult = result,
+                )
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (error: Exception) {
+                backupUiStateFlow.value = backupUiStateFlow.value.copy(
+                    isRestoring = false,
+                    backupError = error.message ?: BACKUP_RESTORE_FAILED_MESSAGE,
+                )
+            } finally {
+                onFinished()
+            }
+        }
+    }
+
+    /** 項目A: 復元結果の文言（追加／更新／スキップ／失敗）。表示はUI側でこの文字列を使う。 */
+    fun backupRestoreResultMessage(result: BackupRestoreResult): String =
+        "復元しました：追加${result.added}件・更新${result.merged}件・スキップ${result.skipped}件・失敗${result.failed}件"
+
+    fun clearBackupMessages() {
+        backupUiStateFlow.value = backupUiStateFlow.value.copy(
+            backupError = null,
+            backupSuccessMessage = null,
+        )
     }
 
     fun toggleChatGptTagSelection(tagId: Long) {
@@ -503,6 +623,13 @@ class ExportViewModel(
         chatGptPreviewJob = null
         chatGptPrepareJob = null
         chatGptUiStateFlow.value.preparedArchive?.let(exportRepository::releasePreparedArchive)
+        // 項目A: 準備済みバックアップの一時ファイルも確実に破棄する。
+        backupPrepareJob?.cancel()
+        backupPrepareJob = null
+        backupUiStateFlow.value.preparedBackupArchive?.let { archive ->
+            backupUiStateFlow.value = backupUiStateFlow.value.copy(preparedBackupArchive = null)
+            backupRepository?.releasePreparedArchive(archive)
+        }
         releaseAllStandardPreparedArchives()
         super.onCleared()
     }
@@ -540,5 +667,9 @@ class ExportViewModel(
         const val CHATGPT_FULL_COPY_MAX_CHARS = 30_000
         const val CHATGPT_FULL_COPY_UNAVAILABLE_MESSAGE =
             "全文コピーは件数が少ない場合（20件以下・推定30,000字以下）のみ使えます。ZIPまたは単一Markdownを選んでください。"
+        const val BACKUP_PREPARE_FAILED_MESSAGE =
+            "バックアップを作成できませんでした。もう一度お試しください。"
+        const val BACKUP_RESTORE_FAILED_MESSAGE =
+            "バックアップを復元できませんでした。"
     }
 }

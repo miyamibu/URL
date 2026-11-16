@@ -271,6 +271,7 @@ struct SharedTagCloudSheet: View {
             ContactSupportSheet(
                 initialEmail: model.sharedTagCloudState.signedInEmail ?? email,
                 initialName: model.profile.trimmedDisplayName,
+                diagnosticReport: model.buildDiagnosticReport(),
                 onSend: { email, name, message, idempotencyKey in
                     await model.sendContactSupport(
                         email: email,
@@ -1851,6 +1852,7 @@ private struct ContactSupportSheet: View {
 
     let initialEmail: String
     let initialName: String
+    let diagnosticReport: String?
     let onSend: (String, String, String, String) async -> ContactSupportSendResult
 
     @State private var email: String
@@ -1860,14 +1862,17 @@ private struct ContactSupportSheet: View {
     @State private var didAttemptSubmit = false
     @State private var isSending = false
     @State private var sendError: String?
+    @State private var diagnosticCopyMessage: String?
 
     init(
         initialEmail: String,
         initialName: String,
+        diagnosticReport: String?,
         onSend: @escaping (String, String, String, String) async -> ContactSupportSendResult
     ) {
         self.initialEmail = initialEmail
         self.initialName = initialName
+        self.diagnosticReport = diagnosticReport
         self.onSend = onSend
         _email = State(initialValue: initialEmail)
         _name = State(initialValue: initialName)
@@ -1955,6 +1960,46 @@ private struct ContactSupportSheet: View {
                             }
                         } label: {
                             Text(isSending ? "送信中..." : "送信")
+                        }
+                    }
+
+                    // 項目D: 診断情報（端末内記録のみ・個人データなし・自動送信なし）。
+                    // 内容を確認してもらった上で、コピーして問い合わせ内容へ貼り付けてもらう。
+                    if let diagnosticReport {
+                        AppPanel {
+                            VStack(alignment: .leading, spacing: 10) {
+                                Text("診断情報")
+                                    .font(.system(size: 16, weight: .bold))
+                                    .foregroundStyle(AppPalette.textSecondary)
+                                Text("不具合の調査に役立てるための情報です。保存されたURLやメモは含まれません。共有する場合は、下のボタンでコピーして問い合わせ内容に貼り付けてください。自動的に送信されることはありません。")
+                                    .font(.system(size: 13, weight: .regular))
+                                    .foregroundStyle(AppPalette.textMuted)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                ScrollView(showsIndicators: true) {
+                                    Text(diagnosticReport)
+                                        .font(.system(size: 12, weight: .medium, design: .monospaced))
+                                        .foregroundStyle(AppPalette.textSecondary)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .padding(12)
+                                }
+                                .frame(maxHeight: 220)
+                                .background(AppPalette.background, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                        .stroke(AppPalette.outlineSoft, lineWidth: 1.5)
+                                )
+                                AppActionButton(tone: .secondary, enabled: true) {
+                                    UIPasteboard.general.string = diagnosticReport
+                                    diagnosticCopyMessage = "診断情報をコピーしました"
+                                } label: {
+                                    Text("診断情報をコピー")
+                                }
+                                if let diagnosticCopyMessage {
+                                    Text(diagnosticCopyMessage)
+                                        .font(.system(size: 13, weight: .semibold))
+                                        .foregroundStyle(AppPalette.textMuted)
+                                }
+                            }
                         }
                     }
                 }

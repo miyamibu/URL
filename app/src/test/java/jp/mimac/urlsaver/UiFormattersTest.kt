@@ -3,13 +3,24 @@ package jp.mimac.urlsaver
 import jp.mimac.urlsaver.ui.formatTimestamp
 import jp.mimac.urlsaver.ui.formatDetailDateTime
 import org.junit.Assert.assertEquals
+import org.junit.BeforeClass
 import org.junit.Test
 import java.time.ZoneId
 import java.time.ZonedDateTime
+import java.util.Locale
 
 class UiFormattersTest {
 
     private val zone = ZoneId.of("Asia/Tokyo")
+
+    companion object {
+        // 項目F: フォーマッタはロケール追従に変わったため、テストはjaロケールを明示的に固定する
+        @JvmStatic
+        @BeforeClass
+        fun fixDefaultLocale() {
+            Locale.setDefault(Locale.JAPAN)
+        }
+    }
 
     @Test
     fun formatTimestamp_sameDayUsesTime() {

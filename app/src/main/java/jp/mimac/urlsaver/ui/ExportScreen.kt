@@ -68,6 +68,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
@@ -79,6 +80,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import jp.mimac.urlsaver.R
+import jp.mimac.urlsaver.data.BackupRepository
 import jp.mimac.urlsaver.data.ExportRecordStateFilter
 import jp.mimac.urlsaver.data.PreparedExportArchive
 import jp.mimac.urlsaver.data.ExportScope
@@ -120,6 +123,7 @@ fun ExportScreen(
     var selectedFormat by remember { mutableStateOf(ExportOutputFormat.ZIP) }
     var selectedDestination by remember { mutableStateOf(ExportDestination.SHARE_SHEET) }
     var pendingFileArchive by remember { mutableStateOf<PreparedExportArchive?>(null) }
+    val backupUiState by viewModel.backupUiState.collectAsStateWithLifecycle()
     DisposableEffect(viewModel) {
         onDispose {
             pendingFileArchive?.let(viewModel::releaseStandardPreparedArchive)
@@ -169,8 +173,53 @@ fun ExportScreen(
             }
         }
     }
+    // 項目A: バックアップ保存用SAFランチャー。準備済みバックアップはViewModelが保持する。
+    val backupDocumentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument(BackupRepository.BACKUP_MIME_TYPE),
+    ) { uri: Uri? ->
+        val archive = backupUiState.preparedBackupArchive
+        if (uri == null) {
+            archive?.let(viewModel::releasePreparedBackupArchive)
+            return@rememberLauncherForActivityResult
+        }
+        val prepared = archive ?: return@rememberLauncherForActivityResult
+        scope.launch {
+            try {
+                writeExportArchiveToUri(context, uri, prepared)
+                viewModel.markBackupSaved(prepared)
+            } catch (throwable: Exception) {
+                viewModel.clearBackupMessages()
+                error = throwable.message ?: "バックアップを保存できませんでした"
+            }
+        }
+    }
+    // 項目A: 復元用SAFランチャー（application/zip を選ばせる）。
+    val backupRestoreLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            error = null
+            successMessage = null
+            // 復元はViewModelのスコープで走るため、ここでは開いたstreamの閉じ管理を
+            // 復元完了後にまとめて行う（useで包むと復元前に閉じてしまう）。
+            val input = withContext(Dispatchers.IO) {
+                runCatching { context.contentResolver.openInputStream(uri) }.getOrNull()
+            }
+            if (input == null) {
+                error = "バックアップファイルを開けませんでした"
+                return@launch
+            }
+            viewModel.restoreBackup(input, onFinished = { input.close() })
+        }
+    }
     val selectedItems = remember(uiState, availableTags) {
         buildSelectedExportItems(uiState.scope, uiState.selectedTagIds, availableTags, uiState.serviceType)
+    }
+    // 項目A: バックアップ準備が整ったら保存先選択（SAF）を開く。ユーザーがキャンセルしたら破棄する。
+    LaunchedEffect(backupUiState.preparedBackupArchive) {
+        val archive = backupUiState.preparedBackupArchive ?: return@LaunchedEffect
+        backupDocumentLauncher.launch(archive.fileName)
     }
 
     Scaffold(
@@ -178,7 +227,7 @@ fun ExportScreen(
             TopAppBar(
                 title = {
                     Text(
-                        text = "エクスポート",
+                        text = stringResource(R.string.export_title),
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
@@ -192,7 +241,7 @@ fun ExportScreen(
                 windowInsets = WindowInsets(0.dp),
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "戻る")
+                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = stringResource(R.string.common_back))
                     }
                 },
             )
@@ -213,7 +262,7 @@ fun ExportScreen(
                     .padding(start = 18.dp, top = 0.dp, end = 18.dp, bottom = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                ExportSectionLabel("選択中")
+                ExportSectionLabel(stringResource(R.string.export_selected_section))
                 ExportChipRow {
                     selectedItems.forEach { item ->
                         SelectedExportChip(label = item.label) {
@@ -235,18 +284,18 @@ fun ExportScreen(
                     }
                 }
 
-                ExportSectionLabel("クイック選択")
+                ExportSectionLabel(stringResource(R.string.export_quick_pick))
                 ExportChipRow {
-                    ExportPresetTile("すべて", Icons.Outlined.Archive, uiState.scope == ExportScope.ALL && uiState.serviceType == null) {
+                    ExportPresetTile(stringResource(R.string.export_preset_all), Icons.Outlined.Archive, uiState.scope == ExportScope.ALL && uiState.serviceType == null) {
                         viewModel.selectScope(ExportScope.ALL)
                         viewModel.selectServiceType(null)
                     }
                     if (shouldShowSharedTagExportPreset(showSharedTagExportPreset)) {
-                        ExportPresetTile("共有タグだけ", Icons.Outlined.IosShare, uiState.scope == ExportScope.SHARED_TAGS_ONLY) {
+                        ExportPresetTile(stringResource(R.string.export_preset_shared_tags_only), Icons.Outlined.IosShare, uiState.scope == ExportScope.SHARED_TAGS_ONLY) {
                             viewModel.selectScope(ExportScope.SHARED_TAGS_ONLY)
                         }
                     }
-                    ExportPresetTile("今日", Icons.Outlined.Today, false) {
+                    ExportPresetTile(stringResource(R.string.export_preset_today), Icons.Outlined.Today, false) {
                         val today = exportTodayDateInput()
                         viewModel.setDateFromInput(today)
                         viewModel.setDateToInput(today)
@@ -259,10 +308,10 @@ fun ExportScreen(
                     }
                 }
 
-                ExportSectionLabel("タグを選択")
+                ExportSectionLabel(stringResource(R.string.export_tag_pick))
                 if (availableTags.isEmpty()) {
                     Text(
-                        text = "選択できるタグがありません",
+                        text = stringResource(R.string.export_no_tags_available),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -291,6 +340,16 @@ fun ExportScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+
+                ExportSectionLabel("バックアップと復元")
+                BackupRestoreSection(
+                    state = backupUiState,
+                    onRequestBackup = viewModel::requestBackup,
+                    onRequestRestore = {
+                        viewModel.clearBackupMessages()
+                        backupRestoreLauncher.launch(arrayOf(BackupRepository.BACKUP_MIME_TYPE))
+                    },
+                )
 
                 ExportActionSheet(
                     selectedFormat = selectedFormat,
@@ -413,7 +472,7 @@ fun ChatGptExportScreen(
                 },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "戻る")
+                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = stringResource(R.string.common_back))
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -453,9 +512,9 @@ fun ChatGptExportScreen(
                             modifier = Modifier.size(18.dp),
                             strokeWidth = 2.dp,
                         )
-                        Text("準備しています", modifier = Modifier.padding(start = 10.dp))
+                        Text(stringResource(R.string.export_preparing), modifier = Modifier.padding(start = 10.dp))
                     } else {
-                        Text("${provider.displayName}に送る")
+                        Text(stringResource(R.string.export_send_to_ai, provider.displayName))
                     }
                 }
             }
@@ -593,10 +652,10 @@ private fun ChatGptExportContent(
     var explanationExpanded by remember { mutableStateOf(false) }
     val preview = uiState.preview
 
-    ExportSectionLabel("渡したい自作タグ")
+    ExportSectionLabel(stringResource(R.string.ai_tags_section))
     if (availableTags.isEmpty()) {
         Text(
-            text = "URLが付いた自作タグがありません",
+            text = stringResource(R.string.ai_no_tags_with_urls),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -611,7 +670,7 @@ private fun ChatGptExportContent(
     when {
         uiState.selectedTagIds.isEmpty() -> {
             Text(
-                text = "自作タグを1つ以上選んでください",
+                text = stringResource(R.string.ai_select_tag_hint),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -622,7 +681,7 @@ private fun ChatGptExportContent(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                Text("対象URLを確認しています")
+                Text(stringResource(R.string.ai_checking_targets))
             }
         }
         uiState.previewError != null -> {
@@ -632,7 +691,7 @@ private fun ChatGptExportContent(
                     color = MaterialTheme.colorScheme.error,
                 )
                 OutlinedButton(onClick = onRetryPreview) {
-                    Text("もう一度確認")
+                    Text(stringResource(R.string.ai_check_again))
                 }
             }
         }
@@ -641,8 +700,8 @@ private fun ChatGptExportContent(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                AiCountCard(label = "対象", count = preview.entries.count { it.publicSafeId !in uiState.excludedPublicIds }, modifier = Modifier.weight(1f))
-                AiCountCard(label = "除外", count = preview.excludedCount + uiState.excludedPublicIds.size, modifier = Modifier.weight(1f))
+                AiCountCard(label = stringResource(R.string.ai_count_targets), count = preview.entries.count { it.publicSafeId !in uiState.excludedPublicIds }, modifier = Modifier.weight(1f))
+                AiCountCard(label = stringResource(R.string.ai_count_excluded), count = preview.excludedCount + uiState.excludedPublicIds.size, modifier = Modifier.weight(1f))
             }
             if (preview.entries.isNotEmpty()) {
                 val estimatedChars = preview.entries
@@ -664,7 +723,7 @@ private fun ChatGptExportContent(
             }
             if (preview.entries.isEmpty()) {
                 Text(
-                    text = "選択した自作タグに、${providerDisplayName}へ渡せるURLがありません。",
+                    text = stringResource(R.string.ai_no_sendable_urls, providerDisplayName),
                     color = MaterialTheme.colorScheme.error,
                 )
             }
@@ -679,14 +738,14 @@ private fun ChatGptExportContent(
                     onCheckedChange = onToggleIncludeArchived,
                 )
                 Text(
-                    text = "アーカイブ済みのURLも含める",
+                    text = stringResource(R.string.ai_include_archived),
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.padding(start = 4.dp),
                 )
             }
             // 項目7: プレビューでの個別チェック外し
             if (preview.entries.isNotEmpty()) {
-                ExportSectionLabel("送る項目（チェックを外すと対象から除外されます）")
+                ExportSectionLabel(stringResource(R.string.ai_items_section))
                 preview.entries.forEach { entry ->
                     val included = entry.publicSafeId !in uiState.excludedPublicIds
                     Row(
@@ -727,7 +786,7 @@ private fun ChatGptExportContent(
 
     // プリセット選択
     if (preview != null && preview.entries.isNotEmpty()) {
-        ExportSectionLabel("AIへのお願い（共有時にクリップボードに自動コピー）")
+        ExportSectionLabel(stringResource(R.string.ai_preset_section))
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -794,7 +853,7 @@ private fun ChatGptExportContent(
         }
         if (uiState.selectedFormat == ChatGptExportFormat.FULL_COPY && !fullCopyAvailable) {
             Text(
-                text = "全文コピーは件数が少ない場合（20件以下・推定30,000字以下）のみ使えます",
+                text = stringResource(R.string.ai_full_copy_limit),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -803,12 +862,16 @@ private fun ChatGptExportContent(
 
     TextButton(onClick = { explanationExpanded = !explanationExpanded }) {
         Text(
-            text = if (explanationExpanded) "送る内容を閉じる" else "送る内容について",
+            text = if (explanationExpanded) {
+                stringResource(R.string.ai_explanation_hide)
+            } else {
+                stringResource(R.string.ai_explanation_show)
+            },
         )
     }
     if (explanationExpanded) {
         Text(
-            text = "URL・タイトル・自作タグ・メモの抜粋などを渡します。共有タグ・削除待ち・共有中のURLは対象外です。アーカイブは既定で対象外ですが、チェックで含められます。個人情報の伏せ字は完全ではありません。質問の入力と最終送信は${providerDisplayName}で行います。",
+            text = stringResource(R.string.ai_explanation_body, providerDisplayName),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -885,6 +948,94 @@ private fun ExportSectionLabel(text: String) {
     )
 }
 
+/**
+ * 項目A: バックアップ／復元セクション。
+ * - 常に個人データ警告を表示する（BackupRepository.BACKUP_PERSONAL_DATA_WARNING）。
+ * - 書き出しは「バックアップを作成」。復元はSAFで選んだ rinbam-backup-*.zip を現在のデータへマージする。
+ * - 復元結果は 追加／更新／スキップ／失敗 の件数で表示する。
+ */
+@Composable
+private fun BackupRestoreSection(
+    state: BackupUiState,
+    onRequestBackup: () -> Unit,
+    onRequestRestore: () -> Unit,
+) {
+    ElevatedCard(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.extraLarge,
+        colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.elevatedCardElevation(defaultElevation = 3.dp),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = BackupRepository.BACKUP_PERSONAL_DATA_WARNING,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (state.backupError != null) {
+                Text(
+                    text = state.backupError.orEmpty(),
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+            if (state.backupSuccessMessage != null) {
+                Text(
+                    text = state.backupSuccessMessage.orEmpty(),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+            state.lastRestoreResult?.let { result ->
+                Text(
+                    text = "復元しました：追加${result.added}件・更新${result.merged}件・" +
+                        "スキップ${result.skipped}件・失敗${result.failed}件",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = onRequestBackup,
+                    enabled = !state.isBackupBusy,
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp),
+                ) {
+                    if (state.isPreparingBackup) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                        )
+                        Text("準備しています", modifier = Modifier.padding(start = 10.dp))
+                    } else {
+                        Text("バックアップを作成")
+                    }
+                }
+                OutlinedButton(
+                    onClick = onRequestRestore,
+                    enabled = !state.isBackupBusy,
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp),
+                ) {
+                    if (state.isRestoring) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                        )
+                        Text("復元しています", modifier = Modifier.padding(start = 10.dp))
+                    } else {
+                        Text("バックアップを復元")
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun ExportPresetTile(
     label: String,
@@ -950,7 +1101,7 @@ private fun SelectedExportChip(
             )
             Icon(
                 imageVector = Icons.Outlined.Close,
-                contentDescription = "$label を外す",
+                contentDescription = stringResource(R.string.export_remove_chip, label),
                 modifier = Modifier
                     .size(16.dp)
                     .clickable(onClick = onRemove),
@@ -1065,7 +1216,7 @@ private fun ExportActionSheet(
                 }
             }
 
-            ExportSectionLabel("保存先")
+            ExportSectionLabel(stringResource(R.string.export_destination_section))
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 ExportDestination.entries.forEach { destination ->
                     ExportDestinationRow(
@@ -1089,7 +1240,7 @@ private fun ExportActionSheet(
                         strokeWidth = 2.dp,
                     )
                 } else {
-                    Text("書き出す")
+                    Text(stringResource(R.string.export_action))
                 }
             }
         }
@@ -1172,7 +1323,7 @@ private fun ExportDestinationRow(
             if (selected) {
                 Icon(
                     Icons.Outlined.Check,
-                    contentDescription = "選択中",
+                    contentDescription = stringResource(R.string.home_sort_selected),
                     modifier = Modifier.size(18.dp),
                     tint = selectedColor,
                 )

@@ -1,6 +1,7 @@
 package jp.mimac.urlsaver.ui
 
 import android.content.Intent
+import jp.mimac.urlsaver.data.EXTRA_DEEP_LINK_ENTRY_ID
 import jp.mimac.urlsaver.data.EXTRA_DEEP_LINK_INVALID
 import jp.mimac.urlsaver.data.EXTRA_DEEP_LINK_TAG_ID
 import jp.mimac.urlsaver.data.EXTRA_MAIN_INTENT_EVENT_TOKEN
@@ -79,18 +80,21 @@ internal class MainActivitySecondaryIntentHandler(
 
     fun consumeDeepLinkIntent(intent: Intent) {
         val hasTagId = intent.hasExtra(EXTRA_DEEP_LINK_TAG_ID)
+        val hasEntryId = intent.hasExtra(EXTRA_DEEP_LINK_ENTRY_ID)
         val isInvalid = intent.getBooleanExtra(EXTRA_DEEP_LINK_INVALID, false)
         val inviteToken = intent.getStringExtra(EXTRA_SHARED_TAG_INVITE_TOKEN)?.takeIf { it.isNotBlank() }
         val isInviteInvalid = intent.getBooleanExtra(EXTRA_SHARED_TAG_INVITE_INVALID, false)
         val promoCode = intent.getStringExtra(EXTRA_PROMO_CODE)?.takeIf { it.isNotBlank() }
         val isPromoInvalid = intent.getBooleanExtra(EXTRA_PROMO_CODE_INVALID, false)
         val openSharedTagCloud = intent.getBooleanExtra(EXTRA_OPEN_SHARED_TAG_CLOUD, false)
-        if (!hasTagId && !isInvalid && inviteToken == null && !isInviteInvalid && promoCode == null && !isPromoInvalid && !openSharedTagCloud) return
+        if (!hasTagId && !hasEntryId && !isInvalid && inviteToken == null && !isInviteInvalid && promoCode == null && !isPromoInvalid && !openSharedTagCloud) return
 
         val tagId = if (hasTagId) intent.getLongExtra(EXTRA_DEEP_LINK_TAG_ID, 0L) else null
+        val entryId = if (hasEntryId) intent.getLongExtra(EXTRA_DEEP_LINK_ENTRY_ID, 0L) else null
         val signature = buildDeepLinkSignature(
             intent = intent,
             tagId = tagId,
+            entryId = entryId,
             isInvalid = isInvalid,
             inviteToken = inviteToken,
             isInviteInvalid = isInviteInvalid,
@@ -117,6 +121,11 @@ internal class MainActivitySecondaryIntentHandler(
 
         if (tagId != null) {
             navigate(MainNavigationEvent.NavigateToTagDetail(tagId))
+            return
+        }
+
+        if (entryId != null) {
+            navigate(MainNavigationEvent.NavigateToDetail(entryId))
             return
         }
 
@@ -153,6 +162,7 @@ internal class MainActivitySecondaryIntentHandler(
     private fun buildDeepLinkSignature(
         intent: Intent,
         tagId: Long?,
+        entryId: Long?,
         isInvalid: Boolean,
         inviteToken: String?,
         isInviteInvalid: Boolean,
@@ -164,6 +174,6 @@ internal class MainActivitySecondaryIntentHandler(
         if (eventToken != null) {
             return "event:$eventToken"
         }
-        return "legacy:${tagId ?: "none"}:${inviteToken ?: "none"}:${promoCode ?: "none"}:$isInvalid:$isInviteInvalid:$isPromoInvalid:$openSharedTagCloud"
+        return "legacy:${tagId ?: "none"}:${entryId ?: "none"}:${inviteToken ?: "none"}:${promoCode ?: "none"}:$isInvalid:$isInviteInvalid:$isPromoInvalid:$openSharedTagCloud"
     }
 }

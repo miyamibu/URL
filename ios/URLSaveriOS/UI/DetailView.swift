@@ -32,6 +32,7 @@ struct DetailView: View {
     @State private var isShowingSharedTagEditor = false
     @State private var isRemovingTag = false
     @State private var isSavingMedia = false
+    @State private var isSavingPhoto = false
     @State private var isShowingMediaViewer = false
 
     private var entry: URLRecord? {
@@ -52,6 +53,14 @@ struct DetailView: View {
 
     private var shouldShowMediaAction: Bool {
         !savedAppMediaItems.isEmpty || canOfferMediaAction
+    }
+
+    /// 項目B: エントリにサムネイル画像があるときだけ写真保存の導線を出す。
+    /// 画像が取得できないエントリでは静かに隠す。
+    private var canOfferPhotoAction: Bool {
+        guard let entry else { return false }
+        guard let thumbnailURL = entry.thumbnailURL, !thumbnailURL.isEmpty else { return false }
+        return URL(string: thumbnailURL) != nil
     }
 
     private var isTextCard: Bool {
@@ -75,6 +84,81 @@ struct DetailView: View {
 
     private var assignedLocalTags: [LocalTagSummary] {
         model.loadLocalTagsForEntry(entryID: entryID)
+    }
+
+    // MARK: - 項目C: 端末内で完結するタイトル／タグ候補（ローカル提案）
+
+    /// 同一ドメインのエントリに付いている自作タグID（SAME_DOMAIN 元データ）。
+    /// エントリは不変なのでホストが同じ間は値が変わらない。
+    @State private var sameDomainTagIDs: Set<Int64> = []
+
+    private var suggestedTitle: String? {
+        guard let entry else { return nil }
+        return LocalSuggestion.titleSuggestion(
+            userTitle: entry.userTitle,
+            fetchedTitle: entry.fetchedTitle,
+            fetchedBody: entry.fetchedBody,
+            bodySummary: entry.bodySummary,
+            description: entry.description
+        )
+    }
+
+    private var suggestedTagItems: [LocalSuggestion.TagSuggestion] {
+        guard let entry else { return [] }
+        let assignedTagIDs = Set(model.loadLocalTagsForEntry(entryID: entryID).map(\.id))
+        return LocalSuggestion.tagSuggestions(
+            candidateTags: model.localTags,
+            assignedTagIDs: assignedTagIDs,
+            sameDomainTagIDs: sameDomainTagIDs,
+            titleText: [entry.userTitle, entry.fetchedTitle]
+                .compactMap { $0 }
+                .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+                .joined(separator: " "),
+            bodyText: [entry.bodySummary, entry.fetchedBody, entry.description]
+                .compactMap { $0 }
+                .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+                .joined(separator: " ")
+        )
+    }
+
+    private func adoptSuggestedTitle(_ candidate: String) {
+        guard !isSavingTitle else { return }
+        isSavingTitle = true
+        titleText = candidate
+        Task {
+            let saved = await model.saveTitle(entryID: entryID, text: candidate)
+            isSavingTitle = false
+            if saved {
+                isEditingTitle = false
+                titleSaveError = nil
+            } else {
+                // 保存に失敗したときは編集欄に候補を入れた状態を保持し、再試行できるようにする。
+                isEditingTitle = true
+                titleSaveError = "タイトルを保存できませんでした。入力内容は保持されています。もう一度お試しください。"
+            }
+        }
+    }
+
+    private func addSuggestedTag(_ tagID: Int64) {
+        guard !isRemovingTag else { return }
+        isRemovingTag = true
+        Task {
+            _ = await model.addEntry(entryID, toLocalTag: tagID)
+            isRemovingTag = false
+        }
+    }
+
+    private func loadSameDomainTagIDs() {
+        guard let entry, !entry.normalizedHost.isEmpty else { return }
+        let host = entry.normalizedHost
+        Task {
+            let ids = model.loadLocalTagIDsForHost(host)
+            await MainActor.run {
+                if !ids.isEmpty {
+                    sameDomainTagIDs = ids
+                }
+            }
+        }
     }
 
     var body: some View {
@@ -223,6 +307,56 @@ struct DetailView: View {
                                     }
                                 }
 
+                                // 項目C: 端末内で完結するタイトル／タグ候補。候補があるときだけ表示し、
+                                // 採用はユーザーのタップ操作のみ（自動反映しない）。
+                                if let suggestedTitle = suggestedTitle {
+                                    AppPanel {
+                                        DetailSectionLabel(text: "タイトル候補")
+                                        Text(suggestedTitle)
+                                            .font(.system(size: 17, weight: .medium))
+                                            .foregroundStyle(AppPalette.textPrimary)
+                                            .lineLimit(2)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                        AppActionButton(tone: .primary, enabled: !isSavingTitle) {
+                                            adoptSuggestedTitle(suggestedTitle)
+                                        } label: {
+                                            Text("このタイトルにする")
+                                        }
+                                    }
+                                }
+                                if !suggestedTagItems.isEmpty {
+                                    AppPanel {
+                                        DetailSectionLabel(text: "タグ候補")
+                                        ForEach(suggestedTagItems, id: \.tagID) { suggestion in
+                                            VStack(alignment: .leading, spacing: 4) {
+                                                Text(LocalSuggestion.tagSuggestionReasonLabel(suggestion.reason))
+                                                    .font(.system(.caption).weight(.medium))
+                                                    .foregroundStyle(AppPalette.textSecondary)
+                                                HStack(spacing: 10) {
+                                                    Text(suggestion.tagName)
+                                                        .font(.system(.body).weight(.semibold))
+                                                        .foregroundStyle(AppPalette.textPrimary)
+                                                        .lineLimit(1)
+                                                    Spacer()
+                                                    Button {
+                                                        addSuggestedTag(suggestion.tagID)
+                                                    } label: {
+                                                        Text("追加")
+                                                            .font(.system(.subheadline).weight(.bold))
+                                                            .padding(.horizontal, 14)
+                                                            .padding(.vertical, 8)
+                                                            .background(
+                                                                Capsule().fill(AppPalette.primary.opacity(0.18))
+                                                            )
+                                                            .foregroundStyle(AppPalette.primaryStrong)
+                                                    }
+                                                    .buttonStyle(.plain)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
                                 if isSocialPostContentService(entry.serviceType) {
                                     if let body = socialDetailBodyText(for: entry) {
                                         AppPanel(padded: false) {
@@ -364,6 +498,23 @@ struct DetailView: View {
                                                 Text("保存中...")
                                             } else {
                                                 Text("メディアを保存")
+                                            }
+                                        }
+                                    }
+
+                                    if canOfferPhotoAction {
+                                        AppActionButton(enabled: !isSavingPhoto) {
+                                            guard !isSavingPhoto else { return }
+                                            isSavingPhoto = true
+                                            Task {
+                                                await model.saveEntryThumbnailToPhotoLibrary(entryID: entryID)
+                                                isSavingPhoto = false
+                                            }
+                                        } label: {
+                                            if isSavingPhoto {
+                                                Text("保存中...")
+                                            } else {
+                                                Text("写真に保存")
                                             }
                                         }
                                     }
@@ -572,6 +723,7 @@ struct DetailView: View {
         .onAppear {
             titleText = entry?.userTitle ?? ""
             openPendingMemoEditorIfNeeded()
+            loadSameDomainTagIDs()
         }
         .onChange(of: model.pendingMemoEditorEntryID) { _, _ in
             openPendingMemoEditorIfNeeded()
@@ -800,6 +952,9 @@ private struct AppMediaViewerSheet: View {
     let items: [SavedAppMediaFile]
 
     @Environment(\.dismiss) private var dismiss
+    @State private var isSavingPhoto = false
+    @State private var photoSaveMessage: String?
+    @State private var selectedIndex: Int? = 0
 
     var body: some View {
         ScreenContainer {
@@ -837,14 +992,48 @@ private struct AppMediaViewerSheet: View {
                     }
                     Spacer(minLength: 0)
                 } else {
-                    TabView {
-                        ForEach(items) { item in
+                    TabView(selection: $selectedIndex) {
+                        ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                             AppMediaPreview(item: item)
                                 .padding(.horizontal, 2)
+                                .tag(index)
                         }
                     }
-                    .tabViewStyle(.page(indexDisplayMode: items.count > 1 ? .automatic : .never))
+                    .tabViewStyle(
+                        .page(indexDisplayMode: items.count > 1 ? .automatic : .never)
+                    )
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                    if let message = photoSaveMessage {
+                        Text(message)
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(AppPalette.textSecondary)
+                            .frame(maxWidth: .infinity)
+                    }
+
+                    if let index = selectedIndex,
+                       items.indices.contains(index),
+                       items[index].mediaType == "IMAGE" {
+                        AppActionButton(enabled: !isSavingPhoto) {
+                            guard !isSavingPhoto else { return }
+                            isSavingPhoto = true
+                            photoSaveMessage = nil
+                            let item = items[index]
+                            Task {
+                                let saved = await AppMediaPhotoStore.save(item: item)
+                                isSavingPhoto = false
+                                photoSaveMessage = saved
+                                    ? "写真を保存しました"
+                                    : "写真を保存できませんでした。写真ライブラリへの追加が許可されているか確認してください。"
+                            }
+                        } label: {
+                            if isSavingPhoto {
+                                Text("保存中...")
+                            } else {
+                                Text("この画像を写真に保存")
+                            }
+                        }
+                    }
                 }
             }
             .padding(.horizontal, 16)

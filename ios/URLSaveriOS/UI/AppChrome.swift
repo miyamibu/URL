@@ -52,6 +52,30 @@ extension UIColor {
     }
 }
 
+/// 項目F/S11: SwiftUIのLocalizedStringKeyを現在のロケールで解決したプレーン文字列を返す。
+/// `Text(...)` の自動ルックアップはLSKリテラルのみ有効なため、
+/// String結合が必要なアクセシビリティ値等ではこの関数で明示解決する。
+/// 補間なしLSKは키文字列そのものになるため、キー直ルックアップで解決する。
+func localizedPlainString(_ key: LocalizedStringKey) -> String {
+    guard let keyText = key.plainKeyString else { return "\(key)" }
+    return Bundle.main.localizedString(forKey: keyText, value: keyText, table: nil)
+}
+
+extension LocalizedStringKey {
+    /// 補間を含まないLSKからキー文字列を取り出す（取り出せない場合はnil）。
+    /// LSK内部の `key` 格納値への直接/再帰アクセス両対応。
+    var plainKeyString: String? {
+        let mirror = Mirror(reflecting: self)
+        guard let storage = mirror.children.first?.value else { return nil }
+        if let direct = storage as? String { return direct }
+        let storageMirror = Mirror(reflecting: storage)
+        for child in storageMirror.children where child.label == "key" {
+            if let inner = child.value as? String { return inner }
+        }
+        return nil
+    }
+}
+
 enum AppThemeMode: String, CaseIterable, Identifiable {
     case system
     case light
@@ -101,7 +125,7 @@ enum EntryListSortOption: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
-    var label: String {
+    var label: LocalizedStringKey {
         switch self {
         case .addedDate: return "追加日"
         case .title: return "タイトル"
@@ -283,14 +307,14 @@ struct ScreenContainer<Content: View>: View {
 }
 
 struct ScreenHeader: View {
-    let title: String
+    let title: LocalizedStringKey
     let leadingButton: ScreenHeaderButton?
     let trailingButtons: [ScreenHeaderButton]
     let onTitleTap: (() -> Void)?
     let trailingAccessory: AnyView?
 
     init(
-        title: String,
+        title: LocalizedStringKey,
         leadingButton: ScreenHeaderButton?,
         trailingButtons: [ScreenHeaderButton],
         onTitleTap: (() -> Void)? = nil,
@@ -314,7 +338,7 @@ struct ScreenHeader: View {
                     headerTitle
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(title)
+                .accessibilityLabel(Text(title))
             } else {
                 headerTitle
             }
@@ -353,7 +377,7 @@ private struct IconChromeButton: View {
                 Image(systemName: button.icon)
                     .font(.system(.title3).weight(.semibold))
                 if let title = button.title {
-                    Text(title)
+                    Text(LocalizedStringKey(title))
                         .font(.system(.callout, design: .rounded).weight(.heavy))
                         .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
@@ -363,7 +387,7 @@ private struct IconChromeButton: View {
             .frame(minWidth: 44, minHeight: 48)
             .padding(.horizontal, button.title == nil ? 0 : 4)
         }
-        .accessibilityLabel(button.accessibilityLabel)
+        .accessibilityLabel(LocalizedStringKey(button.accessibilityLabel))
     }
 }
 
@@ -2015,7 +2039,7 @@ struct MainEntryListControlRow: View {
     @Binding var homeEntryLayout: HomeEntryLayout
     @Binding var gridInfoVisible: Bool
 
-    private var sortDirectionTitle: String {
+    private var sortDirectionTitle: LocalizedStringKey {
         if sortOption == .addedDate {
             return isAscending ? "古い順" : "新しい順"
         }
@@ -2026,7 +2050,7 @@ struct MainEntryListControlRow: View {
         homeEntryLayout == .list ? displayMode == .rich : gridInfoVisible
     }
 
-    private var visibilityActionLabel: String {
+    private var visibilityActionLabel: LocalizedStringKey {
         if homeEntryLayout == .list {
             return displayMode == .rich ? "画像を非表示" : "画像を表示"
         }
@@ -2107,8 +2131,8 @@ struct MainEntryListControlRow: View {
             }
             Section("表示順") {
                 Picker("表示順", selection: $isAscending) {
-                    Text(sortOption == .addedDate ? "新しい順" : "降順").tag(false)
-                    Text(sortOption == .addedDate ? "古い順" : "昇順").tag(true)
+                    Text(sortOption == .addedDate ? LocalizedStringKey("新しい順") : LocalizedStringKey("降順")).tag(false)
+                    Text(sortOption == .addedDate ? LocalizedStringKey("古い順") : LocalizedStringKey("昇順")).tag(true)
                 }
                 .accessibilityIdentifier("home_sort_direction")
             }
@@ -2132,7 +2156,7 @@ struct MainEntryListControlRow: View {
         }
         .frame(minHeight: 44)
         .accessibilityLabel("並び替え")
-        .accessibilityValue("\(sortOption.label)、\(sortDirectionTitle)")
+        .accessibilityValue(localizedPlainString(sortOption.label) + "、" + localizedPlainString(sortDirectionTitle))
         .accessibilityIdentifier("home_sort_menu")
     }
 
@@ -2148,7 +2172,7 @@ struct MainEntryListControlRow: View {
                 Image(systemName: visibilityIsOn ? "eye" : "eye.slash")
                     .font(.system(size: 13, weight: .semibold))
                     .frame(width: 16)
-                Text(visibilityIsOn ? "表示" : "非表示")
+                Text(visibilityIsOn ? LocalizedStringKey("表示") : LocalizedStringKey("非表示"))
                     .font(.system(size: 13, weight: .medium))
                     .lineLimit(1)
                     .minimumScaleFactor(0.65)
@@ -2162,8 +2186,8 @@ struct MainEntryListControlRow: View {
         }
         .frame(minHeight: 44)
         .buttonStyle(.plain)
-        .accessibilityLabel(visibilityActionLabel)
-        .accessibilityValue(visibilityIsOn ? "表示中" : "非表示")
+        .accessibilityLabel(Text(visibilityActionLabel))
+        .accessibilityValue(localizedPlainString(visibilityIsOn ? LocalizedStringKey("表示中") : LocalizedStringKey("非表示")))
         .accessibilityHint(homeEntryLayout == .list ? "タップして画像表示を切り替えます" : "タップしてタイトルなどの表示を切り替えます")
         .accessibilityIdentifier("home_image_visibility")
     }
@@ -2607,19 +2631,13 @@ func serviceAccentGradient(for service: ServiceType) -> LinearGradient {
     return LinearGradient(colors: colors, startPoint: .top, endPoint: .bottom)
 }
 
+// 項目F: 表示用の日付・時刻書式は端末の既定ロケールに追従させる。
 enum DateFormatters {
-    static let listTimestamp: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "HH:mm"
-        formatter.locale = Locale(identifier: "ja_JP")
-        return formatter
-    }()
-
     static let detailTimestamp: DateFormatter = {
         let formatter = DateFormatter()
         formatter.dateStyle = .long
         formatter.timeStyle = .short
-        formatter.locale = Locale(identifier: "ja_JP")
+        formatter.locale = Locale.current
         return formatter
     }()
 }

@@ -1305,10 +1305,10 @@ private struct BottomHomeActionBar: View {
 
             HStack(alignment: .bottom, spacing: 8) {
                 bottomItem("グループ", systemImage: "person.3", action: onOpenGroups)
-                bottomItem("エクスポート", systemImage: "tray.and.arrow.up", action: onOpenExport)
+                bottomItem("エクスポート", systemImage: "tray.and.arrow.up", isExportStyle: true, action: onOpenExport)
                 Color.clear
                     .frame(width: addButtonDiameter, height: itemHeight)
-                bottomItem("タグ", systemImage: "tag", action: onOpenTags)
+                bottomItem("タグ", systemImage: "tag", usesTagManageAccessibility: true, action: onOpenTags)
                 bottomItem("アーカイブ", systemImage: "archivebox", action: onOpenArchive)
             }
             .padding(.horizontal, 12)
@@ -1345,15 +1345,21 @@ private struct BottomHomeActionBar: View {
         .ignoresSafeArea(.container, edges: .bottom)
     }
 
-    private func bottomItem(_ label: String, systemImage: String, action: @escaping () -> Void) -> some View {
+    private func bottomItem(
+        _ label: LocalizedStringKey,
+        systemImage: String,
+        isExportStyle: Bool = false,
+        usesTagManageAccessibility: Bool = false,
+        action: @escaping () -> Void
+    ) -> some View {
         Button(action: action) {
             VStack(spacing: 6) {
                 Image(systemName: systemImage)
                     .font(.system(.title3, design: .rounded).weight(.semibold))
                 Text(label)
                     .font(.system(.caption2, design: .rounded).weight(.bold))
-                    .lineLimit(label == "エクスポート" ? 1 : 2)
-                    .allowsTightening(label == "エクスポート")
+                    .lineLimit(isExportStyle ? 1 : 2)
+                    .allowsTightening(isExportStyle)
                     .multilineTextAlignment(.center)
             }
             .foregroundStyle(HomeMenuPalette.bottomText)
@@ -1362,7 +1368,7 @@ private struct BottomHomeActionBar: View {
         .buttonStyle(.plain)
         .frame(minWidth: 44, maxWidth: .infinity, minHeight: itemHeight)
         .contentShape(Rectangle())
-        .accessibilityLabel(label == "タグ" ? "タグ管理" : label)
+        .accessibilityLabel(usesTagManageAccessibility ? Text("タグ管理") : Text(label))
     }
 }
 
@@ -2529,9 +2535,9 @@ private struct SharedTagInviteConfirmationView: View {
 
 private struct EntryListStateCard: View {
     let state: EntryListLoadState
-    let emptyTitle: String
-    let emptyMessage: String
-    let emptyActionTitle: String?
+    let emptyTitle: LocalizedStringKey
+    let emptyMessage: LocalizedStringKey
+    let emptyActionTitle: LocalizedStringKey?
     let onEmptyAction: (() -> Void)?
     let onRetry: () -> Void
 
@@ -2669,7 +2675,7 @@ private struct ArchiveScreen: View {
                             EntryListStateCard(
                                 state: loadState,
                                 emptyTitle: "アーカイブしたURLはまだありません",
-                                emptyMessage: "アーカイブしたURLがここに表示されます。",
+                                emptyMessage: "アーカイブしたURLがここに表示されます",
                                 emptyActionTitle: nil,
                                 onEmptyAction: nil,
                                 onRetry: onRetryLoad

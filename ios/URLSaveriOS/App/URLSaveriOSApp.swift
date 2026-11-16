@@ -48,6 +48,8 @@ struct URLSaveriOSApp: App {
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
+        // 項目D: 未捕獲例外（NSException）を端末内ログに残す。自動送信はしない。
+        CrashLogStore.installUncaughtExceptionHandler()
         let databaseURL = SharedContainer.databaseURL()
         FirstRunOnboardingStore.initialize(
             hadExistingDatabaseBeforeStartup: FileManager.default.fileExists(atPath: databaseURL.path)

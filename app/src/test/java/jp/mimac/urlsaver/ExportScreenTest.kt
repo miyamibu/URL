@@ -279,6 +279,38 @@ class ExportScreenTest {
         assertTrue(source.contains("ChatGPT用Markdownを共有"))
     }
 
+    @Test
+    fun backupSectionSource_keepsBackupContractVisible() {
+        val source = File("src/main/java/jp/mimac/urlsaver/ui/ExportScreen.kt").readText()
+
+        // 項目A: バックアップUIは個人データ警告を常に表示し、専用のファイル名・MIMEでSAF保存する
+        assertTrue(source.contains("BackupRepository.BACKUP_PERSONAL_DATA_WARNING"))
+        assertTrue(source.contains("ExportSectionLabel(\"バックアップと復元\")"))
+        assertTrue(source.contains("Text(\"バックアップを作成\")"))
+        assertTrue(source.contains("Text(\"バックアップを復元\")"))
+        // 復元結果は 追加／更新／スキップ／失敗 の件数表示
+        assertTrue(source.contains("追加\${result.added}件・更新\${result.merged}件・"))
+        assertTrue(source.contains("スキップ\${result.skipped}件・失敗\${result.failed}件"))
+        // 準備済みバックアップはSAFの保存先選択を経由する
+        assertTrue(source.contains("backupDocumentLauncher.launch(archive.fileName)"))
+        assertTrue(source.contains("viewModel::releasePreparedBackupArchive"))
+        // 復元はOpenDocumentで application/zip を選ばせる
+        assertTrue(source.contains("ActivityResultContracts.OpenDocument()"))
+        assertTrue(source.contains("backupRestoreLauncher.launch(arrayOf(BackupRepository.BACKUP_MIME_TYPE))"))
+    }
+
+    @Test
+    fun backupViewModelSource_restoresWithResultCountsAndNeverLeaksPreparedArchive() {
+        val source = File("src/main/java/jp/mimac/urlsaver/ui/ExportViewModel.kt").readText()
+
+        // 項目A: 復元は件数を返し、準備済みアーカイブの破棄経路が揃っている
+        assertTrue(source.contains("val backupRepository: BackupRepository? = null"))
+        assertTrue(source.contains("fun requestBackup()"))
+        assertTrue(source.contains("fun restoreBackup(input: java.io.InputStream"))
+        assertTrue(source.contains("backupUiStateFlow.value.preparedBackupArchive?.let { archive ->"))
+        assertTrue(source.contains("backupRepository?.releasePreparedArchive(archive)"))
+    }
+
     private fun preparedArchive(fileName: String, bytes: ByteArray): PreparedExportArchive {
         val file = File.createTempFile("rinbam-export-screen", ".tmp").apply {
             writeBytes(bytes)

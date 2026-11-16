@@ -19,9 +19,14 @@ import jp.mimac.urlsaver.domain.normalizeSharedTagName
 import jp.mimac.urlsaver.domain.validateSharedTagName
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -34,6 +39,7 @@ class DetailViewModel(
 ) : ViewModel() {
 
     val entry: Flow<UrlEntryEntity?> = repository.observeEntry(entryId)
+
     val videoAssets: StateFlow<List<VideoAssetEntity>> = videoRepository.observeAssetsForEntry(entryId)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     val preferredVideoAsset: StateFlow<VideoAssetEntity?> = videoRepository.observePreferredAssetForEntry(entryId)
@@ -46,6 +52,26 @@ class DetailViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     val allTagsWithCount: StateFlow<List<TagWithCount>> = tagRepository.observeAllTagsWithCount()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    // 項目C: 同一正規化ホストのエントリに付いている自作タグID（ローカル提案のSAME_DOMAIN元データ）。
+    // DBに保存済みのデータのみ使い、オフラインで完結する。
+    private val sameDomainTagIdsState = MutableStateFlow<Set<Long>>(emptySet())
+    val sameDomainTagIds: StateFlow<Set<Long>> = sameDomainTagIdsState.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            videoRepository.repairSavedDownloadsForEntry(entryId)
+        }
+        viewModelScope.launch {
+            // 対象エントリのホストが変わることはない想定だが、初期ロード完了後に一度だけ取得する。
+            // エントリ未ロード時は何もしない（候補なしとして静かに扱われる）。
+            val host = entry.filterNotNull().map { it.normalizedHost }.firstOrNull { it.isNotBlank() }
+            if (!host.isNullOrBlank()) {
+                sameDomainTagIdsState.value = tagRepository.getLocalTagIdsForHost(host)
+            }
+        }
+    }
+
     val cloudState: StateFlow<SharedTagCloudState> = tagRepository.cloudState
         .stateIn(
             viewModelScope,
@@ -55,12 +81,6 @@ class DetailViewModel(
 
     private val effectChannel = Channel<DetailEffect>(capacity = Channel.BUFFERED)
     val effects = effectChannel.receiveAsFlow()
-
-    init {
-        viewModelScope.launch {
-            videoRepository.repairSavedDownloadsForEntry(entryId)
-        }
-    }
 
     suspend fun saveTitle(input: String): SaveTitleUiResult {
         val result = try {

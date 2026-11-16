@@ -4,6 +4,11 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- 項目B: API 26-28 でのみ写真ライブラリへの保存に必要。API 29+ は MediaStore 経由で権限不要。 -->
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="28"
+        tools:ignore="ScopedDirectory" />
 
     <application
         android:name=".UrlSaverApp"
@@ -143,6 +148,17 @@
                     android:path="/callback" />
             </intent-filter>
         </activity>
+        <receiver
+            android:name=".widget.RecentEntriesWidgetProvider"
+            android:exported="false"
+            android:label="@string/widget_title_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/recent_entries_widget_info" />
+        </receiver>
     </application>
 
 </manifest>

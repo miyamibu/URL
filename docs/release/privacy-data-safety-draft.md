@@ -34,6 +34,7 @@
 - User title, memo, local tags.
 - Fetched metadata such as page title, description, thumbnail URL, host, and service classification.
 - Record state such as active, archived, pending delete.
+- Crash/diagnostic records (item D): when the app crashes or terminates abnormally, an exception-signature line (exception class name, message head, first stack frames, timestamp) is stored on-device only (Android DataStore / iOS UserDefaults). Saved URLs, memos, tag names, and email addresses are never recorded, and lines are truncated/scrubbed at personal-data markers. The diagnostic report (app version, OS, device model, locale, recent crash log summary) is shown in the contact-support flow only when the user opens it; it is never transmitted automatically. The user reviews it and may copy it into the inquiry body manually. This is device-local, user-initiated sharing only and does not change the collected-data answers.
 
 ## Network Access
 - Metadata fetch may access user-provided pages and public oEmbed endpoints.

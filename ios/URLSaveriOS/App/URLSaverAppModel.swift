@@ -1,6 +1,8 @@
 import Foundation
 import CryptoKit
+import Photos
 import SwiftUI
+import UIKit
 import UserNotifications
 
 enum RootTab: Hashable {
@@ -321,6 +323,7 @@ final class URLSaverAppModel: ObservableObject {
             localTagAssignments = nextLocalTagAssignments
             activeEntriesLoadState = entryListLoadState(for: nextActiveEntries)
             archivedEntriesLoadState = entryListLoadState(for: nextArchivedEntries)
+            saveRecentWidgetSnapshot(from: nextActiveEntries)
         } catch {
             let message = "保存したURLを読み込めませんでした。もう一度お試しください。"
             activeEntriesLoadState = .error(message)
@@ -333,6 +336,26 @@ final class URLSaverAppModel: ObservableObject {
             return true
         }
         return false
+    }
+
+    /// 項目E: ホーム画面ウィジェットへ最近の保存スナップショットを書き出す。
+    /// タイトルのみ（保存URL・メモ等の個人データは含めない）。空のときは既存スナップショットを消す。
+    private func saveRecentWidgetSnapshot(from entries: [URLRecord]) {
+        let snapshot: [RecentWidgetEntry] = entries
+            .prefix(RecentEntriesWidgetRules.maxRows)
+            .map { entry in
+                RecentWidgetEntry(
+                    entryID: entry.id,
+                    title: RecentEntriesWidgetRules.snapshotTitle(
+                        userTitle: entry.userTitle,
+                        fetchedTitle: entry.fetchedTitle,
+                        serviceType: entry.serviceType,
+                        normalizedHost: entry.normalizedHost
+                    ),
+                    createdAt: Int64(entry.createdAt.timeIntervalSince1970 * 1000.0)
+                )
+            }
+        RecentWidgetSnapshotStore.save(snapshot)
     }
 
     func processMetadataBacklog() async {
@@ -862,6 +885,12 @@ final class URLSaverAppModel: ObservableObject {
         (try? services.repository.loadLocalTagsForEntry(entryID: entryID)) ?? []
     }
 
+    /// 項目C: 同一正規化ホストのエントリに付いている自作タグのID集合
+    /// （ローカル提案の SAME_DOMAIN 元データ）。DB保存済みデータのみ使いオフラインで動作する。
+    func loadLocalTagIDsForHost(_ normalizedHost: String) -> Set<Int64> {
+        (try? services.repository.loadLocalTagIDsForHost(normalizedHost)) ?? []
+    }
+
     func addEntry(_ entryID: Int64, toLocalTag tagID: Int64) async -> Bool {
         guard (try? services.repository.assignLocalTag(entryID: entryID, tagID: tagID)) == true else {
             enqueueNotification(AppNotification(message: "タグに追加できませんでした", actionLabel: nil, action: nil, autoDismissAfter: 3))
@@ -987,6 +1016,13 @@ final class URLSaverAppModel: ObservableObject {
                 return
             }
             incomingLocalTagID = tagID
+        case .entry(let rawEntryID):
+            // 項目E: ウィジェット行タップ → urlsaver://entry/<id> → 該当エントリの詳細を開く。
+            guard let entryID = Int64(rawEntryID), ((try? services.repository.loadEntry(id: entryID))?.id == entryID) else {
+                enqueueNotification(AppNotification(message: "項目を開けませんでした", actionLabel: nil, action: nil, autoDismissAfter: 4))
+                return
+            }
+            openEntry(entryID)
         case .sharedTags:
             NotificationCenter.default.post(name: .openSharedTagCloudFromNotification, object: nil)
         case .unknown:
@@ -1160,6 +1196,24 @@ final class URLSaverAppModel: ObservableObject {
         case .failure(let message):
             return .failure(message)
         }
+    }
+
+    /// 項目D: 診断情報の本文を作る。ユーザーが確認してコピーする用途。
+    /// 個人データ（保存URL・メモ等）は含めない（DiagnosticsReportRules が保証）。
+    /// 自動送信はしない。
+    func buildDiagnosticReport() -> String {
+        let device = CrashLogStore.deviceDiagnosticsInfo()
+        let shortVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
+        return DiagnosticsReportRules.diagnosticReportBody(
+            appName: "りんばむ",
+            appVersion: shortVersion,
+            osName: device.osName ?? "iOS",
+            osVersion: device.osVersion ?? "",
+            deviceModel: device.deviceModel ?? "",
+            localeTag: device.localeTag,
+            crashLogLines: CrashLogStore.loadCrashLogLines(),
+            generatedAtEpochMillis: Int64(Date().timeIntervalSince1970 * 1000.0)
+        )
     }
 
     func saveProfile(displayName: String) {
@@ -1581,6 +1635,125 @@ final class URLSaverAppModel: ObservableObject {
 
     func loadSharedTagsForEntry(entryID: Int64) -> [SharedTagSummary] {
         (try? services.sharedTagCloud.loadVisibleTagsForEntry(entryID: entryID)) ?? []
+    }
+
+    // MARK: - 項目A: バックアップ／復元
+
+    /// 全エントリ（ローカル由来・アーカイブ済み含む）と自作タグのバックアップZIPを作る。
+    /// 作成物は呼び出し側が fileExporter で保存し、使い終えたら releasePreparedBackupArchive で破棄する。
+    func prepareBackupArchive() async throws -> PreparedExportArchive {
+        let services = services
+        let appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "iOS"
+        let operation = Task.detached(priority: .userInitiated) {
+            try Task.checkCancellation()
+            let snapshot = try services.repository.loadStandardExportLocalSnapshot()
+            try Task.checkCancellation()
+            let document = BackupArchiveBuilder.encodeDocument(
+                entries: snapshot.entries,
+                localTags: snapshot.localTags,
+                localTagAssignments: snapshot.localTagAssignments,
+                appVersion: appVersion,
+                now: Date()
+            )
+            try Task.checkCancellation()
+            return try BackupArchiveBuilder.prepareBackupArchive(
+                document: document,
+                now: Date(),
+                appVersion: appVersion
+            )
+        }
+        return try await withTaskCancellationHandler(
+            operation: { try await operation.value },
+            onCancel: { operation.cancel() }
+        )
+    }
+
+    /// 使い終えたバックアップ一時ファイルを安全に破棄する（所有ディレクトリのみ）。
+    func releasePreparedBackupArchive(_ archive: PreparedExportArchive) {
+        let directoryURL = archive.fileURL.deletingLastPathComponent()
+        guard directoryURL.lastPathComponent.hasPrefix("rinbam-backup-task-") else { return }
+        try? FileManager.default.removeItem(at: directoryURL)
+    }
+
+    /// バックアップZIPを読み込んで現在のデータへマージし、件数を返す。復元後に再読み込みも行う。
+    func restoreBackupArchive(data: Data) async throws -> RinbamBackupRestoreResult {
+        let services = services
+        let operation = Task.detached(priority: .userInitiated) {
+            try Task.checkCancellation()
+            let document = try BackupArchiveBuilder.parseBackupArchive(data: data)
+            try Task.checkCancellation()
+            let result = try services.repository.restoreBackup(document)
+            try Task.checkCancellation()
+            return result
+        }
+        let result = try await withTaskCancellationHandler(
+            operation: { try await operation.value },
+            onCancel: { operation.cancel() }
+        )
+        await reload()
+        return result
+    }
+
+    // MARK: - 項目B: 写真ライブラリへの保存
+
+    /// エントリのサムネイル画像（OG画像等）を端末の写真ライブラリへ保存する。
+    /// 保存先の追加権限が拒否されている場合は説明を通知し、false を返す。
+    @discardableResult
+    func saveEntryThumbnailToPhotoLibrary(entryID: Int64) async -> Bool {
+        let authorizationStatus = await AppMediaPhotoStore.requestAddOnlyAuthorization()
+        guard authorizationStatus else {
+            enqueueNotification(AppNotification(
+                message: "写真への保存には写真ライブラリへの追加許可が必要です。端末の設定から許可できます。",
+                actionLabel: nil,
+                action: nil,
+                autoDismissAfter: 6
+            ))
+            return false
+        }
+
+        guard let entry = entry(for: entryID),
+              let thumbnailURLString = entry.thumbnailURL,
+              let thumbnailURL = URL(string: thumbnailURLString),
+              let scheme = thumbnailURL.scheme?.lowercased(),
+              scheme == "https" || scheme == "http" else {
+            return false
+        }
+
+        do {
+            var request = URLRequest(url: thumbnailURL)
+            request.timeoutInterval = 90
+            request.setValue(
+                "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
+                forHTTPHeaderField: "User-Agent"
+            )
+            request.setValue("image/avif,image/webp,image/apng,image/*,*/*;q=0.8", forHTTPHeaderField: "Accept")
+            let (temporaryURL, response) = try await URLSession.shared.download(for: request)
+            defer { try? FileManager.default.removeItem(at: temporaryURL) }
+            guard let httpResponse = response as? HTTPURLResponse,
+                  (200..<300).contains(httpResponse.statusCode) else {
+                enqueueNotification(AppNotification(message: "画像を取得できませんでした", actionLabel: nil, action: nil, autoDismissAfter: 4))
+                return false
+            }
+            let jpegData = try await Task.detached(priority: .userInitiated) { () -> Data? in
+                let data = try? Data(contentsOf: temporaryURL)
+                guard let data,
+                      let image = UIImage(data: data) else {
+                    return nil
+                }
+                return image.jpegData(compressionQuality: 1.0)
+            }.value
+            guard let jpegData else {
+                enqueueNotification(AppNotification(message: "画像を読み込めませんでした", actionLabel: nil, action: nil, autoDismissAfter: 4))
+                return false
+            }
+            try await AppMediaPhotoStore.postImageDataToPhotoLibrary(jpegData)
+            enqueueNotification(AppNotification(message: "写真を保存しました", actionLabel: nil, action: nil, autoDismissAfter: 4))
+            return true
+        } catch {
+            if error is CancellationError { return false }
+            enqueueNotification(AppNotification(message: "写真を保存できませんでした", actionLabel: nil, action: nil, autoDismissAfter: 4))
+            return false
+        }
     }
 
     func prepareExportArchive(request: URLExportRequest) async throws -> PreparedExportArchive {
@@ -2671,6 +2844,46 @@ private enum IOSAppMediaStore {
     }
 }
 
+/// 項目B: 写真ライブラリへの追加だけを行う PhotoKit ラッパー。
+/// .addOnly 認証で十分なため、ライブラリ全体の読み取り権限は要求しない。
+enum AppMediaPhotoStore {
+    /// 写真への追加専用権限を要求する。すでに許可済み（.authorized）なら true を返す。
+    static func requestAddOnlyAuthorization() async -> Bool {
+        let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+        return status == .authorized
+    }
+
+    /// 画像データを写真ライブラリへ保存する。失敗時はエラーを投げる。
+    static func postImageDataToPhotoLibrary(_ data: Data) async throws {
+        try await PHPhotoLibrary.shared().performChanges {
+            let creationRequest = PHAssetCreationRequest.forAsset()
+            creationRequest.addResource(with: .photo, data: data, options: nil)
+        }
+    }
+
+    /// 保存済みのアプリ内メディア画像ファイルを写真ライブラリへ保存する。
+    /// 権限拒否や画像読み込み失敗のときは false を返す。
+    static func save(item: SavedAppMediaFile) async -> Bool {
+        guard await requestAddOnlyAuthorization() else { return false }
+        do {
+            let fileURL = item.fileURL
+            let jpegData = try await Task.detached(priority: .userInitiated) {
+                let data = try Data(contentsOf: fileURL)
+                guard let image = UIImage(data: data),
+                      let jpegData = image.jpegData(compressionQuality: 1.0) else {
+                    return nil as Data?
+                }
+                return jpegData
+            }.value
+            guard let jpegData else { return false }
+            try await postImageDataToPhotoLibrary(jpegData)
+            return true
+        } catch {
+            return false
+        }
+    }
+}
+
 func rinbamMediaSortIndex(from fileName: String) -> Int? {
     let prefix = fileName.prefix(while: { $0.isNumber })
     guard prefix.count == 3,
@@ -2702,6 +2915,7 @@ enum IncomingURLRoute {
     case invite(String)
     case promo(String)
     case tag(String)
+    case entry(String)
     case sharedTags
     case save(String, ShareDegradationNotice?)
     case unknown
@@ -2762,6 +2976,8 @@ enum IncomingURLRoute {
             self = .promo(Self.promoCode(from: url))
         case "tag":
             self = .tag(token)
+        case "entry":
+            self = .entry(token)
         case "shared-tags":
             self = .sharedTags
         case "save":

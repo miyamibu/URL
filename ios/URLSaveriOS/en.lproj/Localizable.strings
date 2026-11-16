@@ -1,0 +1,179 @@
+/* りんばむ iOS — English draft localization (Item F, pending owner approval).
+   Keys are the Japanese literals used in SwiftUI Text/Button calls.
+   SwiftUI resolves Text("りんばむ-key") via the bundle automatically. */
+
+/* Common */
+"キャンセル" = "Cancel";
+"閉じる" = "Close";
+"コピー" = "Copy";
+"保存" = "Save";
+"削除" = "Delete";
+"削除する" = "Delete";
+"追加" = "Add";
+"外す" = "Remove";
+"編集" = "Edit";
+"再試行" = "Retry";
+"戻る" = "Back";
+"元に戻す" = "Undo";
+"戻す" = "Undo";
+"開く" = "Open";
+"作成" = "Create";
+"変更" = "Change";
+"変更する" = "Change";
+"選択中" = "Selected";
+
+/* Home */
+"メニュー" = "Menu";
+"検索" = "Search";
+"クリア" = "Clear";
+"URLを追加" = "Add URL";
+"使い方" = "How to use";
+"りんばむ" = "Rinbam";
+"この条件に一致するURLはありません" = "No URLs match these filters";
+"フィルターを変更してください" = "Change the filters";
+"保存したURLを読み込んでいます…" = "Loading saved URLs…";
+"読み込めませんでした" = "Could not load";
+"保存したURLはまだありません" = "No saved URLs yet";
+"共有または「＋」からURLを保存できます。" = "Save URLs from the share sheet or tap + to add them.";
+"グループ" = "Groups";
+"詳細" = "Details";
+"タイトル" = "Title";
+"追加日" = "Date added";
+"新しい順" = "Newest first";
+"古い順" = "Oldest first";
+"昇順" = "Ascending";
+"降順" = "Descending";
+"表示中" = "Showing";
+"表示" = "Show";
+"非表示" = "Hidden";
+"画像を表示" = "Show images";
+"画像を非表示" = "Hide images";
+"タイトルなどを表示" = "Show titles and details";
+"タイトルなどを非表示" = "Hide titles and details";
+"グループ作成" = "Create group";
+"グループを作成" = "Create group";
+"すべて選択" = "Select all";
+"スキップ" = "Skip";
+"サインインへ" = "Go to sign in";
+"クリップボードを貼り付け" = "Paste from clipboard";
+"https://example.com または残したいメモ" = "https://example.com or a memo to keep";
+
+/* Usage guide */
+"Web版の詳しい使い方" = "Detailed web guide";
+"もっと詳しい使い方や、よくある質問は「使い方」を随時更新しています。\nブックマークからいつでも見返せます。" = "The How-to page is updated over time with details and FAQs.\nYou can come back anytime via the bookmark.";
+"りんばむの基本から便利な使い方、AIとの連携までまとめました。\n最初だけ読んでも、あとで見返しても大丈夫です。" = "From the basics to handy tricks and AI integration.\nRead it now or come back later.";
+"まず覚える" = "Start here";
+"便利な操作" = "Handy actions";
+"共有とAI" = "Sharing and AI";
+"ダブルタップ" = "Double tap";
+"右へスワイプでアーカイブ" = "Swipe right to archive";
+"左へスワイプで削除" = "Swipe left to delete";
+"エクスポート形式" = "Export format";
+"AIに渡す" = "Hand off to AI";
+"ChatGPT など" = "ChatGPT and more";
+"タグ" = "Tags";
+"共有タグ" = "Shared tags";
+"温泉" = "Hot springs";
+"旅行" = "Trip";
+"週末に行きたい温泉まとめ10選" = "10 hot springs for the weekend";
+"example.com/trip/10" = "example.com/trip/10";
+"テスト広告" = "Test ad";
+
+/* Tag management */
+"タグ管理" = "Tag management";
+"タグを追加" = "Add tag";
+"タグを追加する" = "Add a tag";
+"タグ名" = "Tag name";
+"色" = "Color";
+"新しいタグ" = "New tag";
+"現在のタグ" = "Current tags";
+"追加できるタグ" = "Tags you can add";
+"追加できるタグはありません" = "No tags available to add";
+"削除できるタグはまだありません" = "No tags available to delete yet";
+"タグを作成して追加" = "Create and add tag";
+"一致する自作タグはありません" = "No matching personal tags";
+"自作タグがまだありません" = "No personal tags yet.";
+"タグがまだありません。必要なら作成してください" = "No tags yet. Create one if you like";
+
+/* Detail */
+"詳細情報" = "Details";
+"項目が見つかりません" = "Item not found";
+"一覧に戻る" = "Back to list";
+"この画像を写真に保存" = "Save this image to Photos";
+"メディアを保存" = "Save media";
+"メディアを開く" = "Open media";
+"メモを編集" = "Edit memo";
+"このURLについて、あとで見返したいことを残せます。" = "Leave notes about this URL to look back on later.";
+"ここにメモを入力してください" = "Enter a memo here";
+"このURLは削除待ちに移動します。5秒以内なら元に戻せます。" = "This URL moves to pending deletion. You can undo within 5 seconds.";
+"保存中..." = "Saving...";
+"写真に保存" = "Save to Photos";
+"再取得" = "Refetch";
+"保存済みメディアはありません" = "No saved media";
+"保存先" = "Destination";
+"タグを編集" = "Edit tags";
+"自作タグを共有" = "Share personal tag";
+"共有先を選ぶ" = "Choose where to share";
+
+/* Export */
+"エクスポート" = "Export";
+"クイック選択" = "Quick pick";
+"タグを選択" = "Choose tags";
+"選択できるタグがありません" = "No tags available to select";
+"書き出し形式" = "Output format";
+"書き出す" = "Export";
+"準備しています" = "Preparing…";
+"バックアップと復元" = "Backup and restore";
+"バックアップを作成" = "Create backup";
+"バックアップを復元" = "Restore backup";
+"送りたい自作タグを選んでください" = "Choose the personal tags to send";
+"送る項目（チェックを外すと対象から除外されます）" = "Items to send (uncheck to exclude)";
+"もう一度確認" = "Check again";
+"対象を確認しています" = "Checking targets";
+"復元しています" = "Restoring…";
+"全文コピーは件数が少ない場合（20件以下・推定30,000字以下）のみ使えます" = "Full copy is available only for small sets (20 items or fewer, about 30,000 characters)";
+"アーカイブ済みのURLも含める" = "Include archived URLs";
+"AIへのお願い（共有時にクリップボードに自動コピー）" = "Request to the AI (automatically copied to the clipboard when sharing)";
+"URL・タイトル・メモの抜粋などを渡します。" = "URLs, titles, and excerpts of memos are handed over.";
+"共有タグ・削除待ちのURLは対象外です。" = "Shared tags and pending deletions are excluded.";
+"アーカイブは既定で対象外ですが、チェックで含められます。" = "Archived items are excluded by default but can be included with the checkbox.";
+"個人情報の伏せ字は完全ではありません。" = "Masking of personal information is not perfect.";
+"質問と送信はAI側で行います。" = "You type your question and send it in the AI app.";
+"送れる保存リンクがありません" = "No shareable saved links";
+
+/* Archive & UI chips */
+"アーカイブ" = "Archive";
+"アーカイブしたURLがここに表示されます" = "Archived URLs appear here";
+"アーカイブしたURLはまだありません" = "No archived URLs yet";
+"この保存先のアーカイブはありません" = "No archives for this destination";
+"表示方法" = "Layout";
+"表示順" = "Sort order";
+"並び替え" = "Reorder";
+"プレビュー" = "Preview";
+"自作タグ" = "Personal tags";
+"ドメイン別" = "By domain";
+
+/* Other routes */
+"AIを選ぶ" = "Choose an AI";
+"AI" = "AI";
+"データの取り扱い" = "How your data is handled";
+"有効URL" = "Valid URLs";
+
+/* Count labels (SwiftUI interpolation: \(Int) becomes %lld) */
+"%lld件" = "%lld items";
+"%lld件選択中" = "%lld selected";
+"URL %lld件" = "%lld URLs";
+"%lld件に追加する自作タグを選びます。" = "Choose the personal tags to add to these %lld items.";
+"%@を外す" = "Remove %@";
+"%@に送る" = "Send to %@";
+
+/* Tag management sheet copy */
+"このiPhone内でURLを整理するタグを作成します。" = "Create tags to organize URLs on this iPhone.";
+"保存時に選べる通常タグを作成します。" = "Create regular tags you can pick when saving.";
+"自作タグの名前を変更します。" = "Rename a personal tag.";
+"タグ名と色を編集" = "Edit tag name and color";
+"自作タグを検索" = "Search personal tags";
+"このタイトルにする" = "Use this title";
+"URL / テキスト" = "URL / Text";
+"グループ名" = "Group name";
+"メンバー" = "Members";

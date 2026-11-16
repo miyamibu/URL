@@ -575,6 +575,42 @@ final class ServiceFilterTests: XCTestCase {
         ])
     }
 
+    /// 項目B: 写真ライブラリ保存は追加専用権限（.addOnly）だけを要求し、
+    /// 導線はサムネイル画像（OG画像等）を持つエントリにだけ出す契約をソース上に保つ。
+    func testPhotoLibrarySaveUsesAddOnlyAuthorizationAndHidesWithoutImage() throws {
+        let appModelSource = try String(contentsOf: appModelSourceURL(), encoding: .utf8)
+
+        // 追加専用権限でのリクエストと保存
+        XCTAssertTrue(appModelSource.contains("PHPhotoLibrary.requestAuthorization(for: .addOnly)"))
+        XCTAssertTrue(appModelSource.contains("PHAssetCreationRequest.forAsset()"))
+        XCTAssertTrue(appModelSource.contains("enum AppMediaPhotoStore"))
+        XCTAssertTrue(appModelSource.contains("func saveEntryThumbnailToPhotoLibrary(entryID: Int64)"))
+        // 権限拒否時の説明文言（なぜ必要か）
+        XCTAssertTrue(appModelSource.contains("写真への保存には写真ライブラリへの追加許可が必要です。"))
+        // 写真ライブラリ全権限は要求しない
+        XCTAssertFalse(appModelSource.contains(".readWrite"))
+
+        let detailSource = try String(contentsOf: detailViewSourceURL(), encoding: .utf8)
+        // 詳細画面の導線はサムネイルがあるときだけ出る（静かに隠す）
+        XCTAssertTrue(detailSource.contains("canOfferPhotoAction"))
+        XCTAssertTrue(detailSource.contains("guard let thumbnailURL = entry.thumbnailURL, !thumbnailURL.isEmpty"))
+        XCTAssertTrue(detailSource.contains("Text(\"写真に保存\")"))
+        XCTAssertTrue(detailSource.contains("model.saveEntryThumbnailToPhotoLibrary(entryID: entryID)"))
+        // メディアビューアの導線は画像ページのときだけ出る
+        XCTAssertTrue(detailSource.contains("items[index].mediaType == \"IMAGE\""))
+        XCTAssertTrue(detailSource.contains("Text(\"この画像を写真に保存\")"))
+        XCTAssertTrue(detailSource.contains("AppMediaPhotoStore.save(item: item)"))
+
+        // Info.plist に追加専用の用途説明がある
+        let infoPlistURL = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("URLSaveriOS/Info.plist")
+        let infoPlist = try String(contentsOf: infoPlistURL, encoding: .utf8)
+        XCTAssertTrue(infoPlist.contains("NSPhotoLibraryAddUsageDescription"))
+        XCTAssertTrue(infoPlist.contains("保存したURLの画像（OG画像等）を端末の写真ライブラリへ保存するために使います。"))
+    }
+
     func testSharedTagGroupInviteStatusReadsOwnerScopedRpcAndNeverPersistsTokenMaterial() throws {
         // 項目2バックエンド: グループ招待の状態見える化（iOS）。
         // RPCはオーナー限定の読み取り専用で、token / token_hash を

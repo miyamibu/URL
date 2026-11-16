@@ -591,6 +591,10 @@ class DefaultUrlRepository(
 
     override suspend fun loadEntry(entryId: Long): UrlEntryEntity? = dao.findById(entryId)
 
+    override suspend fun loadRecentEntriesForWidget(limit: Int): List<RecentEntryWidgetProjection> {
+        return dao.loadRecentActiveEntriesForWidget(limit)
+    }
+
     private suspend fun findExistingEntry(normalizedUrl: String): UrlEntryEntity? {
         dao.findByNormalizedUrl(normalizedUrl)?.let { return it }
         val legacyHttpTwin = UrlRules.toLegacyHttpTwin(normalizedUrl) ?: return null

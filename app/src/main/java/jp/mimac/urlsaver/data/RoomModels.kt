@@ -10,6 +10,7 @@ import jp.mimac.urlsaver.domain.MetadataError
 import jp.mimac.urlsaver.domain.MetadataState
 import jp.mimac.urlsaver.domain.RecordState
 import jp.mimac.urlsaver.domain.ServiceType
+import jp.mimac.urlsaver.domain.WidgetEntryInput
 
 @Entity(
     tableName = "url_entries",
@@ -98,8 +99,7 @@ data class UrlEntryListProjection(
     val archivedAt: Long?,
     val pendingDeletionUntil: Long?,
 ) {
-    fun asListEntity(): UrlEntryEntity = UrlEntryEntity(
-        id = id,
+    fun asListEntity(): UrlEntryEntity = UrlEntryEntity(        id = id,
         originalUrl = originalUrl,
         normalizedUrl = normalizedUrl,
         displayUrl = displayUrl,
@@ -268,4 +268,26 @@ data class VideoDownloadEntity(
     val startedAt: Long?,
     val savedAt: Long?,
     val errorMessage: String?,
+)
+
+/**
+ * 項目E: ウィジェット用の lightweight 行。
+ * ウィジェットはタイトル表示とタップ遷移に必要な最小限の列だけを受け取る。
+ */
+data class RecentEntryWidgetProjection(
+    val id: Long,
+    val userTitle: String?,
+    val fetchedTitle: String?,
+    val serviceType: ServiceType,
+    val normalizedHost: String,
+    val createdAt: Long,
+)
+
+fun RecentEntryWidgetProjection.asWidgetInput(): WidgetEntryInput = WidgetEntryInput(
+    entryId = id,
+    userTitle = userTitle,
+    fetchedTitle = fetchedTitle,
+    serviceType = serviceType,
+    normalizedHost = normalizedHost,
+    createdAt = createdAt,
 )

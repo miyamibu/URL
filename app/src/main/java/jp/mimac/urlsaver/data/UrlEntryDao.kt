@@ -112,6 +112,18 @@ interface UrlEntryDao {
     )
     fun observePersonalSavedEntriesCount(): Flow<Int>
 
+    /** 項目E: ウィジェット用の最近のACTIVEエントリ（共有のみエントリ除外・件数はクエリで制限）。 */
+    @Query(
+        """
+        SELECT id, userTitle, fetchedTitle, serviceType, normalizedHost, createdAt
+        FROM url_entries
+        WHERE localProvenanceCount > 0 AND recordState = 'ACTIVE'
+        ORDER BY createdAt DESC
+        LIMIT :limit
+        """
+    )
+    suspend fun loadRecentActiveEntriesForWidget(limit: Int): List<RecentEntryWidgetProjection>
+
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insert(entry: UrlEntryEntity): Long
 

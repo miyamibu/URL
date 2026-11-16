@@ -244,13 +244,23 @@ def main() -> int:
         ),
         lambda: require(
             "app/src/main/java/jp/mimac/urlsaver/ui/UrlSaverRoot.kt",
-            'contentDescription = "メニュー"',
+            'contentDescription = stringResource(R.string.home_menu)',
             "Android home top bar must expose the hamburger menu",
         ),
         lambda: require(
+            "app/src/main/res/values/strings.xml",
+            '<string name="home_menu">メニュー</string>',
+            "Android home top bar menu label must be defined in default resources",
+        ),
+        lambda: require(
             "app/src/main/java/jp/mimac/urlsaver/ui/UrlSaverRoot.kt",
-            'text = { Text("プロフィール") }',
+            'stringResource(R.string.home_profile)',
             "Android hamburger menu must keep the profile entry",
+        ),
+        lambda: require(
+            "app/src/main/res/values/strings.xml",
+            '<string name="home_profile">プロフィール</string>',
+            "Android profile label must be defined in default resources",
         ),
         lambda: require(
             "app/src/main/java/jp/mimac/urlsaver/ui/UrlSaverRoot.kt",
@@ -330,13 +340,23 @@ def main() -> int:
         ),
         lambda: require(
             "app/src/main/java/jp/mimac/urlsaver/ui/UrlSaverRoot.kt",
-            'title = "自作タグ"',
+            'title = stringResource(R.string.detail_local_tags)',
             "detail local tag heading must be 自作タグ",
         ),
         lambda: require(
+            "app/src/main/res/values/strings.xml",
+            '<string name="detail_local_tags">自作タグ</string>',
+            "detail local tag heading text must be defined in default resources",
+        ),
+        lambda: require(
             "app/src/main/java/jp/mimac/urlsaver/ui/UrlSaverRoot.kt",
-            'title = "共有タグ"',
+            'title = stringResource(R.string.detail_shared_tags)',
             "detail shared tag heading must remain 共有タグ",
+        ),
+        lambda: require(
+            "app/src/main/res/values/strings.xml",
+            '<string name="detail_shared_tags">共有タグ</string>',
+            "detail shared tag heading text must be defined in default resources",
         ),
         lambda: require(
             "app/src/main/java/jp/mimac/urlsaver/ui/UrlSaverRoot.kt",

@@ -220,6 +220,11 @@ class DefaultTagRepository(
         return tagDao.findLocalTagByName(normalizeSharedTagName(name))?.id
     }
 
+    override suspend fun getLocalTagIdsForHost(normalizedHost: String): Set<Long> {
+        if (normalizedHost.isBlank()) return emptySet()
+        return tagDao.getLocalOnlyTagsForHost(normalizedHost).mapTo(mutableSetOf()) { it.id }
+    }
+
     override suspend fun renameLocalTagWithResult(tagId: Long, name: String): CreateTagResult {
         val normalized = normalizeSharedTagName(name)
         if (validateSharedTagName(normalized) != null) {

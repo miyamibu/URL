@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.graphics.drawable.ColorDrawable
 import android.graphics.Matrix
 import android.graphics.BitmapFactory
@@ -16,6 +17,8 @@ import android.view.TextureView
 import jp.mimac.urlsaver.BuildConfig
 import jp.mimac.urlsaver.FirstRunOnboardingStore
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -199,6 +202,8 @@ import jp.mimac.urlsaver.data.LocalTagEntryRef
 import jp.mimac.urlsaver.data.UrlEntryEntity
 import jp.mimac.urlsaver.data.VideoDownloadEntity
 import jp.mimac.urlsaver.domain.DetailEffect
+import jp.mimac.urlsaver.domain.DeviceDiagnosticsInfo
+import jp.mimac.urlsaver.domain.LocalSuggestion
 import jp.mimac.urlsaver.domain.HomeEntryDisplayPreferences
 import jp.mimac.urlsaver.domain.HomeEntryLayout
 import jp.mimac.urlsaver.domain.HomeStaticFilter
@@ -235,6 +240,7 @@ import jp.mimac.urlsaver.domain.choiceFor
 import jp.mimac.urlsaver.domain.MetadataTitleRules
 import jp.mimac.urlsaver.domain.UrlRules
 import jp.mimac.urlsaver.video.AppMediaStore
+import jp.mimac.urlsaver.video.PhotoLibraryWriter
 import java.io.File
 import jp.mimac.urlsaver.domain.normalizeSharedTagName
 import jp.mimac.urlsaver.domain.validateSharedTagName
@@ -261,6 +267,7 @@ import jp.mimac.urlsaver.ui.theme.selectableChipPalette
 import jp.mimac.urlsaver.ui.theme.selectionBarPalette
 import jp.mimac.urlsaver.ui.theme.swipeActionPalette
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
@@ -657,6 +664,7 @@ private fun androidx.navigation.NavGraphBuilder.urlSaverNavGraph(
         ),
     ) { cloudBackStack ->
         val initialPromoCode = cloudBackStack.arguments?.getString("promoCode")
+        val diagnostics = androidDeviceDiagnosticsProviders(context)
         val vm: SharedTagAuthViewModel = viewModel(
             factory = SimpleFactory {
                 SharedTagAuthViewModel(
@@ -669,6 +677,8 @@ private fun androidx.navigation.NavGraphBuilder.urlSaverNavGraph(
                     authSessionProvider = context.appContainer().sharedTagAuthSessionProvider,
                     pendingInviteStore = context.appContainer().pendingInviteStore,
                     localAccountCleanupStore = context.appContainer().localAccountCleanupStore,
+                    crashLogProvider = diagnostics.first,
+                    deviceInfoProvider = diagnostics.second,
                 )
             },
         )
@@ -684,7 +694,10 @@ private fun androidx.navigation.NavGraphBuilder.urlSaverNavGraph(
     composable(Routes.EXPORT) {
         val vm: ExportViewModel = viewModel(
             factory = SimpleFactory {
-                ExportViewModel(context.appContainer().exportRepository)
+                ExportViewModel(
+                    context.appContainer().exportRepository,
+                    context.appContainer().backupRepository,
+                )
             },
         )
         ExportScreen(
@@ -742,6 +755,26 @@ private fun ExportSheetDragHandle() {
     }
 }
 
+// 項目F: 複数選択の Snackbar は非Composableコルーチン内で表示するため、
+// LocalContext で解決したリソース経由で件数文言を組み立てる。
+internal object HomeSelectionMessages {
+    fun archive(context: android.content.Context, archivedCount: Int, failedCount: Int): String =
+        context.resources.getQuantityString(
+            R.plurals.home_selection_archive,
+            archivedCount,
+            archivedCount,
+            failedCount,
+        )
+
+    fun delete(context: android.content.Context, deletedCount: Int, failedCount: Int): String =
+        context.resources.getQuantityString(
+            R.plurals.home_selection_delete,
+            deletedCount,
+            deletedCount,
+            failedCount,
+        )
+}
+
 @Composable
 @OptIn(ExperimentalMaterial3Api::class)
 private fun MainScreen(
@@ -781,9 +814,13 @@ private fun MainScreen(
     val exportVm: ExportViewModel = viewModel(
         key = "main_export_sheet",
         factory = SimpleFactory {
-            ExportViewModel(context.appContainer().exportRepository)
+            ExportViewModel(
+                context.appContainer().exportRepository,
+                context.appContainer().backupRepository,
+            )
         },
     )
+    val diagnosticsForProfile = androidDeviceDiagnosticsProviders(context)
     val profileVm: SharedTagAuthViewModel = viewModel(
         key = "main_profile_sheet",
         factory = SimpleFactory {
@@ -797,6 +834,8 @@ private fun MainScreen(
                     authSessionProvider = context.appContainer().sharedTagAuthSessionProvider,
                     pendingInviteStore = context.appContainer().pendingInviteStore,
                     localAccountCleanupStore = context.appContainer().localAccountCleanupStore,
+                    crashLogProvider = diagnosticsForProfile.first,
+                    deviceInfoProvider = diagnosticsForProfile.second,
                 )
             },
         )
@@ -1398,7 +1437,7 @@ private fun MainScreen(
                 onBatchArchiveEntries(archivedIds)
                 if (failedIds.isNotEmpty()) {
                     snackbarHostState.showSnackbar(
-                        "${archivedIds.size}件をアーカイブしました。${failedIds.size}件は未処理のため選択を残しました",
+                        HomeSelectionMessages.archive(context, archivedIds.size, failedIds.size),
                         duration = SnackbarDuration.Long,
                     )
                 }
@@ -1419,7 +1458,7 @@ private fun MainScreen(
                 onBatchPendingDeleteEntries(pendingDeletions)
                 if (failedIds.isNotEmpty()) {
                     snackbarHostState.showSnackbar(
-                        "${pendingDeletions.size}件を削除しました。${failedIds.size}件は未処理のため選択を残しました",
+                        HomeSelectionMessages.delete(context, pendingDeletions.size, failedIds.size),
                         duration = SnackbarDuration.Long,
                     )
                 }
@@ -1596,8 +1635,8 @@ private fun MainScreen(
     pendingDeleteLocalTag?.let { tag ->
         AlertDialog(
             onDismissRequest = { pendingDeleteLocalTag = null },
-            title = { Text("タグを削除") },
-            text = { Text("「${tag.name}」を削除します。URL自体は削除されません。") },
+            title = { Text(stringResource(R.string.tag_delete_title)) },
+            text = { Text(stringResource(R.string.tag_delete_confirm_body, tag.name)) },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -1608,12 +1647,12 @@ private fun MainScreen(
                         contentColor = MaterialTheme.colorScheme.error,
                     ),
                 ) {
-                    Text("削除する")
+                    Text(stringResource(R.string.common_delete_action))
                 }
             },
             dismissButton = {
                 TextButton(onClick = { pendingDeleteLocalTag = null }) {
-                    Text("キャンセル")
+                    Text(stringResource(R.string.common_cancel))
                 }
             },
         )
@@ -1724,7 +1763,7 @@ private fun MainScreen(
             },
             dismissButton = {
                 TextButton(onClick = { pendingGroupAction = null }) {
-                    Text("キャンセル")
+                    Text(stringResource(R.string.common_cancel))
                 }
             },
         )
@@ -1959,14 +1998,14 @@ private fun MainScreen(
                             }) {
                                 Icon(
                                     Icons.Outlined.Search,
-                                    contentDescription = "検索",
+                                    contentDescription = stringResource(R.string.home_search),
                                     modifier = Modifier.size(MainTopBarActionIconSize),
                                 )
                             }
                             IconButton(onClick = { showMainMenu = !showMainMenu }) {
                                 Icon(
                                     Icons.Outlined.Menu,
-                                    contentDescription = "メニュー",
+                                    contentDescription = stringResource(R.string.home_menu),
                                     modifier = Modifier.size(MainTopBarActionIconSize),
                                 )
                             }
@@ -2005,11 +2044,11 @@ private fun MainScreen(
                                     searchQueryLocal = ""
                                     searchBarVisible = false
                                 }) {
-                                    Icon(Icons.Outlined.Close, contentDescription = "クリア")
+                                    Icon(Icons.Outlined.Close, contentDescription = stringResource(R.string.home_clear))
                                 }
                             }
                         },
-                        placeholder = { Text("検索") },
+                        placeholder = { Text(stringResource(R.string.home_search)) },
                         modifier = Modifier
                             .testTag("main_search_input")
                             .fillMaxWidth()
@@ -2512,19 +2551,19 @@ private fun LocalTagManagementSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "タグ管理",
+                    text = stringResource(R.string.tag_manage_title),
                     modifier = Modifier.weight(1f),
                     style = MaterialTheme.typography.titleLarge,
                 )
                 TextButton(onClick = onDismiss) {
-                    Text("閉じる")
+                    Text(stringResource(R.string.common_close))
                 }
             }
 
             if (localTags.isEmpty()) {
                 OrbitPanel(tone = OrbitPanelTone.SOFT) {
                     Text(
-                        text = "削除できるタグはまだありません",
+                        text = stringResource(R.string.tag_manage_empty),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -2570,7 +2609,7 @@ private fun LocalTagManagementSheet(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Outlined.Delete,
-                                        contentDescription = "削除",
+                                        contentDescription = stringResource(R.string.common_delete),
                                         tint = MaterialTheme.colorScheme.error,
                                         modifier = Modifier.size(18.dp),
                                     )
@@ -2636,7 +2675,7 @@ private fun CreateSharedTagDialog(
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("キャンセル")
+                Text(stringResource(R.string.common_cancel))
             }
         },
     )
@@ -3345,7 +3384,11 @@ private fun HomeListControls(
                     )
                     Spacer(Modifier.width(4.dp))
                     Text(
-                        text = if (order.key == EntryListSortKey.ADDED_DATE) "追加日" else "タイトル",
+                        text = if (order.key == EntryListSortKey.ADDED_DATE) {
+                            stringResource(R.string.home_sort_added_date)
+                        } else {
+                            stringResource(R.string.home_sort_title)
+                        },
                         color = sortContentColor,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Medium,
@@ -3365,10 +3408,20 @@ private fun HomeListControls(
             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                 EntryListSortKey.entries.forEach { key ->
                     DropdownMenuItem(
-                        text = { Text(if (key == EntryListSortKey.ADDED_DATE) "追加日" else "タイトル") },
+                        text = {
+                            Text(
+                                if (key == EntryListSortKey.ADDED_DATE) {
+                                    stringResource(R.string.home_sort_added_date)
+                                } else {
+                                    stringResource(R.string.home_sort_title)
+                                }
+                            )
+                        },
                         modifier = Modifier.semantics { selected = key == order.key },
                         leadingIcon = {
-                            if (key == order.key) Icon(Icons.Outlined.Check, contentDescription = "選択中")
+                            if (key == order.key) {
+                                Icon(Icons.Outlined.Check, contentDescription = stringResource(R.string.home_sort_selected))
+                            }
                         },
                         onClick = {
                             onSort(key)
@@ -3379,15 +3432,25 @@ private fun HomeListControls(
                 HorizontalDivider()
                 listOf(false, true).forEach { ascending ->
                     val label = if (order.key == EntryListSortKey.ADDED_DATE) {
-                        if (ascending) "古い順" else "新しい順"
-                    } else if (ascending) "昇順" else "降順"
+                        if (ascending) {
+                            stringResource(R.string.home_sort_oldest)
+                        } else {
+                            stringResource(R.string.home_sort_newest)
+                        }
+                    } else if (ascending) {
+                        stringResource(R.string.home_sort_ascending)
+                    } else {
+                        stringResource(R.string.home_sort_descending)
+                    }
                     DropdownMenuItem(
-                        text = { Text("表示順: $label") },
+                        text = { Text(stringResource(R.string.home_sort_order, label)) },
                         modifier = Modifier
                             .testTag("home_sort_direction_$ascending")
                             .semantics { selected = ascending == order.ascending },
                         leadingIcon = {
-                            if (ascending == order.ascending) Icon(Icons.Outlined.Check, contentDescription = "選択中")
+                            if (ascending == order.ascending) {
+                                Icon(Icons.Outlined.Check, contentDescription = stringResource(R.string.home_sort_selected))
+                            }
                         },
                         onClick = {
                             if (ascending != order.ascending) onDirection()
@@ -3399,17 +3462,18 @@ private fun HomeListControls(
         }
 
         // 表示/非表示ピル（右）
+        val visibilityDescription = if (isGrid) {
+            if (eyeOpen) stringResource(R.string.home_hide_titles) else stringResource(R.string.home_show_titles)
+        } else {
+            if (eyeOpen) stringResource(R.string.home_hide_images) else stringResource(R.string.home_show_images)
+        }
         Box(
             modifier = Modifier
                 .height(48.dp)
                 .wrapContentWidth()
                 .testTag("home_image_visibility")
                 .semantics(mergeDescendants = true) {
-                    this.contentDescription = if (isGrid) {
-                        if (eyeOpen) "タイトルなどを非表示にする" else "タイトルなどを表示する"
-                    } else {
-                        if (eyeOpen) "画像を非表示にする" else "画像を表示する"
-                    }
+                    this.contentDescription = visibilityDescription
                 },
             contentAlignment = Alignment.Center,
         ) {
@@ -3479,7 +3543,7 @@ private fun HomeSmartFilterRow(
         }
         if (selectedDomain != null) {
             HomeSmartFilterPill(
-                label = "ドメイン: $selectedDomain",
+                label = stringResource(R.string.home_domain_filter, selectedDomain),
                 selected = true,
                 onClick = { onSelectDomain(selectedDomain) },
             )
@@ -3487,7 +3551,7 @@ private fun HomeSmartFilterRow(
             var menuOpen by remember { mutableStateOf(false) }
             Box {
                 HomeSmartFilterPill(
-                    label = "ドメイン別",
+                    label = stringResource(R.string.home_domain_group),
                     selected = false,
                     onClick = { menuOpen = true },
                 )
@@ -3543,16 +3607,18 @@ private fun LayoutSegmentControl(
     isGrid: Boolean,
     onLayout: () -> Unit,
     modifier: Modifier = Modifier,
-) {    Box(
+) {
+    val toggleDescription = if (isGrid) {
+        stringResource(R.string.home_toggle_to_list)
+    } else {
+        stringResource(R.string.home_toggle_to_grid)
+    }
+    Box(
         modifier = modifier
             .height(48.dp)
             .width(92.dp)
             .semantics(mergeDescendants = true) {
-                this.contentDescription = if (isGrid) {
-                    "表示方法:2列サムネイル、一覧へ切り替える"
-                } else {
-                    "表示方法:一覧、2列サムネイルへ切り替える"
-                }
+                this.contentDescription = toggleDescription
             },
         contentAlignment = Alignment.Center,
     ) {
@@ -3576,7 +3642,7 @@ private fun LayoutSegmentControl(
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Outlined.ViewList,
-                    contentDescription = "一覧表示",
+                    contentDescription = stringResource(R.string.home_list_view),
                     tint = if (listSelected) OrbitTokens.background else OrbitTokens.textMuted,
                     modifier = Modifier.size(18.dp),
                 )
@@ -3593,7 +3659,7 @@ private fun LayoutSegmentControl(
             ) {
                 Icon(
                     imageVector = Icons.Outlined.GridView,
-                    contentDescription = "2列サムネイル表示",
+                    contentDescription = stringResource(R.string.home_grid_view),
                     tint = if (gridSelected) OrbitTokens.background else OrbitTokens.textMuted,
                     modifier = Modifier.size(18.dp),
                 )
@@ -3998,7 +4064,11 @@ private fun SharedTagGroupListContent(
                             contentColor = if (darkSurface) MaterialTheme.colorScheme.onSurface else Color(0xFF38354A),
                         ),
                     ) {
-                        Text(if (isSignedIn) "プロフィール" else "サインイン")
+                        Text(if (isSignedIn) {
+                            stringResource(R.string.home_profile)
+                        } else {
+                            stringResource(R.string.home_sign_in)
+                        })
                     }
                     Button(
                         onClick = onCreateGroup,
@@ -4524,7 +4594,10 @@ private fun GroupManagePanel(
                 GroupManageActionButton(
                     text = "招待の状態",
                     enabled = isOwner,
-                    onClick = onOpenInviteStatus,
+                    onClick = {
+                        contentMode = GroupManageContentMode.INVITE_STATUS
+                        onOpenInviteStatus()
+                    },
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
@@ -4989,18 +5062,19 @@ private fun EntrySelectionBar(
             modifier = Modifier.weight(1f),
         )
 
+        val selectAllLabel = stringResource(R.string.home_select_all)
         Row(
             modifier = Modifier
                 .height(36.dp)
                 .background(OrbitTokens.panelStrong, buttonShape)
                 .clickable(enabled = !allSelected, onClick = onSelectAll)
                 .padding(horizontal = 12.dp)
-                .semantics { contentDescription = "すべて選択" },
+                .semantics { contentDescription = selectAllLabel },
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "すべて選択",
+                text = selectAllLabel,
                 style = MaterialTheme.typography.labelLarge,
                 color = Color.White.copy(alpha = if (allSelected) 0.45f else 0.95f),
                 maxLines = 1,
@@ -5012,7 +5086,7 @@ private fun EntrySelectionBar(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             SelectionIconButton(
-                contentDescription = "タグ",
+                contentDescription = stringResource(R.string.home_bottom_tags),
                 enabled = selectedCount > 0,
                 onClick = onTag,
                 icon = {
@@ -5025,7 +5099,7 @@ private fun EntrySelectionBar(
                 },
             )
             SelectionIconButton(
-                contentDescription = "アーカイブ",
+                contentDescription = stringResource(R.string.home_bottom_archive),
                 enabled = selectedCount > 0,
                 onClick = onArchive,
                 icon = {
@@ -5038,7 +5112,7 @@ private fun EntrySelectionBar(
                 },
             )
             SelectionIconButton(
-                contentDescription = "削除",
+                contentDescription = stringResource(R.string.common_delete),
                 enabled = selectedCount > 0,
                 onClick = onDelete,
                 icon = {
@@ -5051,7 +5125,7 @@ private fun EntrySelectionBar(
                 },
             )
             SelectionIconButton(
-                contentDescription = "キャンセル",
+                contentDescription = stringResource(R.string.common_cancel),
                 onClick = onCancel,
                 icon = {
                     Icon(
@@ -5153,7 +5227,7 @@ private fun BatchLocalTagAssignmentSheet(
                     selectedTagIds = emptySet()
                 },
             ) {
-                Text("追加")
+                Text(stringResource(R.string.common_add))
             }
         },
         dismissButton = {
@@ -5161,7 +5235,7 @@ private fun BatchLocalTagAssignmentSheet(
                 selectedTagIds = emptySet()
                 onDismiss()
             }) {
-                Text("キャンセル")
+                Text(stringResource(R.string.common_cancel))
             }
         },
     )
@@ -5870,6 +5944,25 @@ private fun DetailScreen(
     var locallyAssignedTagIds by remember(entryId) { mutableStateOf(emptySet<Long>()) }
     val localTagSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
+    // 項目B: サムネイル画像を写真ライブラリへ保存する導線の状態
+    var isSavingPhoto by rememberSaveable { mutableStateOf(false) }
+    var showPhotoPermissionRationale by rememberSaveable { mutableStateOf(false) }
+    var photoSaveMessage by rememberSaveable { mutableStateOf<String?>(null) }
+    var photoSaveFailed by rememberSaveable { mutableStateOf(false) }
+    var performPhotoSave by rememberSaveable { mutableStateOf(false) }
+    var pendingPhotoSaveAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val photoPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        showPhotoPermissionRationale = false
+        if (granted) {
+            performPhotoSave = true
+        } else {
+            photoSaveMessage = "写真への保存には写真ライブラリへの書き込み許可が必要です。端末の設定からいつでも許可できます。"
+            photoSaveFailed = true
+        }
+    }
+
     val current = entry
     val assignedLocalTags = remember(assignedTags) {
         assignedTags.filter { it.scope == SharedTagScope.LOCAL_ONLY }
@@ -6008,12 +6101,12 @@ private fun DetailScreen(
             containerColor = MaterialTheme.colorScheme.background,
             topBar = {
                 TopAppBar(
-                    title = { Text("詳細") },
+                    title = { Text(stringResource(R.string.detail_title)) },
                     colors = orbitTopAppBarColors(),
                     windowInsets = compactTopAppBarInsets(),
                     navigationIcon = {
                         IconButton(onClick = onBack) {
-                            Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "戻る")
+                            Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = stringResource(R.string.common_back))
                         }
                     },
                 )
@@ -6041,6 +6134,62 @@ private fun DetailScreen(
         fetchedBody = current.fetchedBody,
         description = current.description,
     )
+
+    // 項目C: 端末内で完結するタイトル／タグ候補（オフラインで動作するローカル提案）。
+    val sameDomainTagIds by viewModel.sameDomainTagIds.collectAsStateWithLifecycle()
+    val suggestionTitle = LocalSuggestion.titleSuggestion(
+        userTitle = current.userTitle,
+        fetchedTitle = current.fetchedTitle,
+        fetchedBody = current.fetchedBody,
+        bodySummary = current.bodySummary,
+        description = current.description,
+    )
+    val suggestedTagItems = remember(
+        allTagsWithCount,
+        assignedTagIds,
+        sameDomainTagIds,
+        current.fetchedTitle,
+        current.userTitle,
+        current.fetchedBody,
+        current.bodySummary,
+        current.description,
+    ) {
+        LocalSuggestion.tagSuggestions(
+            candidateTags = allTagsWithCount.filter { it.scope == SharedTagScope.LOCAL_ONLY },
+            assignedTagIds = assignedTagIds,
+            sameDomainTagIds = sameDomainTagIds,
+            titleText = listOfNotNull(current.userTitle, current.fetchedTitle).joinToString(" "),
+            bodyText = listOfNotNull(current.bodySummary, current.fetchedBody, current.description)
+                .joinToString(" "),
+        )
+    }
+
+    fun adoptSuggestedTitle() {
+        val candidate = suggestionTitle ?: return
+        onTitleEditStarted()
+        isEditingTitle = true
+        titleInput = candidate
+        titleTooLong = false
+        titleSaveFailed = false
+        requestSaveTitle()
+    }
+
+    fun addSuggestedTag(tagId: Long) {
+        scope.launch {
+            when (viewModel.assignTag(tagId)) {
+                AssignTagResult.Success,
+                AssignTagResult.AlreadyAssigned,
+                -> {
+                    locallyAssignedTagIds = locallyAssignedTagIds + tagId
+                    locallyRemovedTagIds = locallyRemovedTagIds - tagId
+                }
+                is AssignTagResult.LimitReached,
+                AssignTagResult.Failed,
+                -> Unit
+            }
+        }
+    }
+
     val delayedPending = isDelayedPendingMetadata(
         state = current.metadataState,
         metadataRequestedAt = current.metadataRequestedAt,
@@ -6148,9 +6297,129 @@ private fun DetailScreen(
     val mediaActionEnabled = hasSavedInternalMedia ||
         (canOfferMediaAction && latestVideoDownload?.status !in setOf("DOWNLOADING", "QUEUED"))
     val showMediaAction = hasSavedInternalMedia || canOfferMediaAction || preferredVideoAsset != null
+
+    // 項目B: エントリのサムネイル画像（OG画像等）を写真ライブラリへ保存する導線。
+    // サムネイルも保存済み画像メディアも持たないエントリでは静かに隠す。
+    val hasPhotoSaveSource = !current.thumbnailUrl.isNullOrBlank() ||
+        savedMediaItems.any { it.mediaType == "IMAGE" }
+    val showPhotoSaveAction = hasPhotoSaveSource
+    val localPhotoImageFile = remember(hasPhotoSaveSource, current.id) {
+        current.thumbnailUrl.isNullOrBlank().takeIf { it }?.let {
+            savedMediaItems.firstOrNull { it.mediaType == "IMAGE" }?.uri
+        }
+    }
+    fun savePhotoToLibrary() {
+        if (isSavingPhoto) return
+        if (PhotoLibraryWriter.requiresRuntimePermission() &&
+            !PhotoLibraryWriter.hasWritePermission(context)
+        ) {
+            pendingPhotoSaveAction = null
+            showPhotoPermissionRationale = true
+            return
+        }
+        isSavingPhoto = true
+        photoSaveMessage = null
+        photoSaveFailed = false
+        scope.launch {
+            val displayName = "rinbam_${current.normalizedHost.replace(".", "_")}_${current.id}"
+            val result = PhotoLibraryWriter.saveImageToPhotoLibrary(
+                context = context,
+                thumbnailUrl = current.thumbnailUrl,
+                localImageFile = localPhotoImageFile?.let { uri ->
+                    runCatching { File(uri.path ?: uri.toString()) }.getOrNull()
+                },
+                displayName = displayName,
+            )
+            isSavingPhoto = false
+            when (result) {
+                is PhotoLibraryWriter.PhotoSaveResult.Success -> {
+                    photoSaveMessage = "写真を保存しました"
+                    photoSaveFailed = false
+                }
+                PhotoLibraryWriter.PhotoSaveResult.PermissionDenied -> {
+                    showPhotoPermissionRationale = true
+                }
+                PhotoLibraryWriter.PhotoSaveResult.NoImage,
+                PhotoLibraryWriter.PhotoSaveResult.DownloadFailed,
+                PhotoLibraryWriter.PhotoSaveResult.InvalidImage,
+                -> {
+                    photoSaveMessage = "画像を取得できませんでした"
+                    photoSaveFailed = true
+                }
+                PhotoLibraryWriter.PhotoSaveResult.SaveFailed -> {
+                    photoSaveMessage = "写真を保存できませんでした"
+                    photoSaveFailed = true
+                }
+            }
+        }
+    }
     LaunchedEffect(current.metadataState) {
         if (current.metadataState != MetadataState.PENDING) {
             retryRequested = false
+        }
+    }
+
+    // 権限が許可されたら保存を再開する
+    LaunchedEffect(performPhotoSave) {
+        if (performPhotoSave) {
+            performPhotoSave = false
+            val pending = pendingPhotoSaveAction
+            pendingPhotoSaveAction = null
+            if (pending != null) {
+                pending()
+            } else {
+                savePhotoToLibrary()
+            }
+        }
+    }
+
+    fun performPhotoSaveWithPermissionCheck(action: () -> Unit) {
+        if (PhotoLibraryWriter.requiresRuntimePermission() &&
+            !PhotoLibraryWriter.hasWritePermission(context)
+        ) {
+            showPhotoPermissionRationale = true
+            pendingPhotoSaveAction = action
+        } else {
+            action()
+        }
+    }
+
+    fun saveViewerImageToPhotos(item: SavedMediaItem) {
+        if (isSavingPhoto) return
+        performPhotoSaveWithPermissionCheck {
+            isSavingPhoto = true
+            photoSaveMessage = null
+            photoSaveFailed = false
+            scope.launch {
+                val displayName = "rinbam_${item.fileName.substringBeforeLast('.')}"
+                val file = runCatching { File(item.uri.path ?: item.uri.toString()) }.getOrNull()
+                val result = PhotoLibraryWriter.saveImageToPhotoLibrary(
+                    context = context,
+                    thumbnailUrl = null,
+                    localImageFile = file,
+                    displayName = displayName,
+                )
+                isSavingPhoto = false
+                when (result) {
+                    is PhotoLibraryWriter.PhotoSaveResult.Success -> {
+                        photoSaveMessage = "写真を保存しました"
+                        photoSaveFailed = false
+                    }
+                    PhotoLibraryWriter.PhotoSaveResult.PermissionDenied ->
+                        showPhotoPermissionRationale = true
+                    PhotoLibraryWriter.PhotoSaveResult.NoImage,
+                    PhotoLibraryWriter.PhotoSaveResult.DownloadFailed,
+                    PhotoLibraryWriter.PhotoSaveResult.InvalidImage,
+                    -> {
+                        photoSaveMessage = "画像を取得できませんでした"
+                        photoSaveFailed = true
+                    }
+                    PhotoLibraryWriter.PhotoSaveResult.SaveFailed -> {
+                        photoSaveMessage = "写真を保存できませんでした"
+                        photoSaveFailed = true
+                    }
+                }
+            }
         }
     }
 
@@ -6159,6 +6428,8 @@ private fun DetailScreen(
             items = savedMediaItems,
             title = effectiveTitle,
             onDismiss = { showMediaViewer = false },
+            onSaveCurrentImageToPhotos = { item -> saveViewerImageToPhotos(item) },
+            photoSaveMessage = photoSaveMessage,
         )
     }
 
@@ -6170,11 +6441,11 @@ private fun DetailScreen(
                 memoTooLong = false
                 memoSaveFailed = false
             },
-            title = { Text("メモを編集") },
+            title = { Text(stringResource(R.string.detail_memo_edit)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "このURLについて、あとで見返したいことを残せます。",
+                        text = stringResource(R.string.detail_memo_dialog_intro),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -6191,15 +6462,15 @@ private fun DetailScreen(
                             .testTag("detail_memo_input"),
                         enabled = !memoSaving,
                         minLines = 8,
-                        placeholder = { Text("ここにメモを入力してください") },
+                        placeholder = { Text(stringResource(R.string.detail_memo_placeholder)) },
                         isError = memoTooLong || memoSaveFailed,
                         supportingText = {
                             Row(modifier = Modifier.fillMaxWidth()) {
                                 Text(
                                     text = when {
-                                        memoTooLong -> "2000文字以内で入力してください"
-                                        memoSaveFailed -> "保存に失敗しました。入力を残したまま再試行できます。"
-                                        else -> "入力内容はこのURLにだけ保存されます"
+                                        memoTooLong -> stringResource(R.string.detail_memo_too_long_short)
+                                        memoSaveFailed -> stringResource(R.string.detail_memo_save_failed)
+                                        else -> stringResource(R.string.detail_memo_local_only)
                                     },
                                     modifier = Modifier.weight(1f),
                                 )
@@ -6235,7 +6506,13 @@ private fun DetailScreen(
                             memoSaving = false
                         }
                     },
-                ) { Text(if (memoSaving) "保存中…" else if (memoSaveFailed) "再試行" else "保存") }
+                ) { Text(if (memoSaving) {
+                    stringResource(R.string.common_saving)
+                } else if (memoSaveFailed) {
+                    stringResource(R.string.common_retry)
+                } else {
+                    stringResource(R.string.common_save)
+                }) }
             },
             dismissButton = {
                 TextButton(enabled = !memoSaving, onClick = {
@@ -6243,7 +6520,7 @@ private fun DetailScreen(
                     memoInput = current.memo
                     memoTooLong = false
                     memoSaveFailed = false
-                }) { Text("キャンセル") }
+                }) { Text(stringResource(R.string.common_cancel)) }
             },
         )
     }
@@ -6251,8 +6528,8 @@ private fun DetailScreen(
     if (showDeleteConfirmDialog) {
         AlertDialog(
             onDismissRequest = { showDeleteConfirmDialog = false },
-            title = { Text("削除しますか？") },
-            text = { Text("このURLは削除待ちに移動します。5秒以内なら元に戻せます。") },
+            title = { Text(stringResource(R.string.detail_delete_confirm_title)) },
+            text = { Text(stringResource(R.string.detail_delete_confirm_body)) },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -6264,10 +6541,10 @@ private fun DetailScreen(
                     colors = ButtonDefaults.textButtonColors(
                         contentColor = MaterialTheme.colorScheme.error,
                     ),
-                ) { Text("削除する") }
+                ) { Text(stringResource(R.string.common_delete_action)) }
             },
             dismissButton = {
-                TextButton(onClick = { showDeleteConfirmDialog = false }) { Text("キャンセル") }
+                TextButton(onClick = { showDeleteConfirmDialog = false }) { Text(stringResource(R.string.common_cancel)) }
             },
         )
     }
@@ -6286,7 +6563,7 @@ private fun DetailScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "共有タグを選ぶ / 作る",
+                        text = stringResource(R.string.detail_shared_tags_sheet_title),
                         modifier = Modifier.weight(1f),
                         style = MaterialTheme.typography.titleMedium,
                     )
@@ -6298,18 +6575,18 @@ private fun DetailScreen(
                         },
                         modifier = Modifier.testTag("detail_shared_tags_close"),
                     ) {
-                        Text("閉じる")
+                        Text(stringResource(R.string.common_close))
                     }
                 }
                 Spacer(Modifier.height(12.dp))
                 Text(
-                    text = "既存の共有タグに追加",
+                    text = stringResource(R.string.detail_shared_tags_add_existing),
                     style = MaterialTheme.typography.titleSmall,
                 )
                 Spacer(Modifier.height(8.dp))
                 if (availableSharedTags.isEmpty()) {
                     Text(
-                        text = "未割り当ての共有タグはありません。新しく作成できます。",
+                        text = stringResource(R.string.detail_shared_tags_empty_hint),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -6321,7 +6598,7 @@ private fun DetailScreen(
                         availableSharedTags.forEach { tag ->
                             DetailTagAssignmentOptionRow(
                                 label = tag.name,
-                                actionLabel = "追加",
+                                actionLabel = stringResource(R.string.common_add),
                                 actionTestTag = "detail_shared_tag_add_${tag.id}",
                                 onClick = {
                                     scope.launch {
@@ -6357,8 +6634,8 @@ private fun DetailScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("detail_shared_tag_name_input"),
-                    label = { Text("新しい共有タグ") },
-                    placeholder = { Text("あとで共有 / 旅行 / 調査 など") },
+                    label = { Text(stringResource(R.string.detail_new_shared_tag_label)) },
+                    placeholder = { Text(stringResource(R.string.detail_shared_tag_placeholder)) },
                     supportingText = {
                         if (!sharedTagError.isNullOrBlank()) {
                             Text(sharedTagError.orEmpty())
@@ -6404,7 +6681,7 @@ private fun DetailScreen(
                         .testTag("detail_shared_tag_create"),
                     enabled = newSharedTagName.trim().isNotEmpty(),
                 ) {
-                    Text("作成して追加")
+                    Text(stringResource(R.string.detail_shared_tag_create_and_add))
                 }
                 Spacer(Modifier.height(12.dp))
             }
@@ -6434,7 +6711,7 @@ private fun DetailScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "タグを編集",
+                        text = stringResource(R.string.detail_edit_tags_title),
                         modifier = Modifier.weight(1f),
                         style = MaterialTheme.typography.headlineSmall,
                         color = MaterialTheme.colorScheme.onSurface,
@@ -6446,12 +6723,12 @@ private fun DetailScreen(
                             localTagError = null
                         },
                     ) {
-                        Text("閉じる")
+                        Text(stringResource(R.string.common_close))
                     }
                 }
 
                 OrbitPanel {
-                    OrbitSectionLabel("新しいタグ")
+                    OrbitSectionLabel(stringResource(R.string.detail_new_tag_label))
                     OutlinedTextField(
                         value = newLocalTagName,
                         onValueChange = {
@@ -6459,7 +6736,7 @@ private fun DetailScreen(
                             localTagError = null
                         },
                         modifier = Modifier.fillMaxWidth(),
-                        placeholder = { Text("タグ名") },
+                        placeholder = { Text(stringResource(R.string.detail_tag_name_placeholder)) },
                         supportingText = {
                             if (!localTagError.isNullOrBlank()) {
                                 Text(localTagError.orEmpty())
@@ -6499,13 +6776,13 @@ private fun DetailScreen(
                             .height(52.dp),
                         enabled = newLocalTagName.trim().isNotEmpty(),
                     ) {
-                        Text("タグを作成して追加")
+                        Text(stringResource(R.string.detail_tag_create_and_add))
                     }
                 }
 
                 if (assignedLocalTagItems.isNotEmpty()) {
                     OrbitPanel {
-                        OrbitSectionLabel("現在のタグ")
+                        OrbitSectionLabel(stringResource(R.string.detail_current_tags))
                         PackedTagAssignmentFlow(
                             horizontalSpacing = 10.dp,
                             verticalSpacing = 10.dp,
@@ -6514,7 +6791,7 @@ private fun DetailScreen(
                             assignedLocalTagItems.forEach { item ->
                                 DetailTagAssignmentOptionRow(
                                     label = item.name,
-                                    actionLabel = "外す",
+                                    actionLabel = stringResource(R.string.common_remove),
                                     compact = true,
                                     enabled = item.canRemove,
                                     actionTestTag = "detail_local_tag_remove_tag_${item.tag.id}",
@@ -6528,10 +6805,10 @@ private fun DetailScreen(
                 }
 
                 OrbitPanel {
-                    OrbitSectionLabel("追加できるタグ")
+                    OrbitSectionLabel(stringResource(R.string.detail_available_tags))
                     if (availableLocalTags.isEmpty()) {
                         Text(
-                            text = "追加できるタグはありません",
+                            text = stringResource(R.string.detail_no_available_tags),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -6544,7 +6821,7 @@ private fun DetailScreen(
                             availableLocalTags.forEach { tag ->
                                 DetailTagAssignmentOptionRow(
                                     label = tag.name,
-                                    actionLabel = "追加",
+                                    actionLabel = stringResource(R.string.common_add),
                                     compact = true,
                                     actionTestTag = "detail_local_tag_add_tag_${tag.id}",
                                     onClick = {
@@ -6608,12 +6885,12 @@ private fun DetailScreen(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
-                title = { Text("詳細") },
+                title = { Text(stringResource(R.string.detail_title)) },
                 colors = orbitTopAppBarColors(),
                 windowInsets = compactTopAppBarInsets(),
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "戻る")
+                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = stringResource(R.string.common_back))
                     }
                 },
                 actions = {
@@ -6628,7 +6905,7 @@ private fun DetailScreen(
                                 strokeWidth = 2.dp,
                             )
                         } else {
-                            Icon(Icons.Outlined.Refresh, contentDescription = "読み込み")
+                            Icon(Icons.Outlined.Refresh, contentDescription = stringResource(R.string.detail_reload))
                         }
                     }
                 },
@@ -6728,9 +7005,9 @@ private fun DetailScreen(
                             },
                         ) {
                             if (isEditingTitle) {
-                                Icon(Icons.Outlined.Close, contentDescription = "編集をキャンセル")
+                                Icon(Icons.Outlined.Close, contentDescription = stringResource(R.string.detail_edit_cancel))
                             } else {
-                                Icon(Icons.Outlined.Edit, contentDescription = "タイトルを編集")
+                                Icon(Icons.Outlined.Edit, contentDescription = stringResource(R.string.detail_title_edit))
                             }
                         }
                     }
@@ -6751,7 +7028,7 @@ private fun DetailScreen(
                             ) {
                                 Icon(Icons.Outlined.Close, contentDescription = null)
                                 Spacer(Modifier.width(6.dp))
-                                OrbitActionText("キャンセル")
+                                OrbitActionText(stringResource(R.string.common_cancel))
                             }
                             OrbitActionButton(
                                 onClick = { requestSaveTitle() },
@@ -6763,7 +7040,11 @@ private fun DetailScreen(
                             ) {
                                 Icon(Icons.Outlined.Check, contentDescription = null)
                                 Spacer(Modifier.width(6.dp))
-                                OrbitActionText(if (titleSaveFailed) "再試行" else "保存")
+                                OrbitActionText(if (titleSaveFailed) {
+                                    stringResource(R.string.common_retry)
+                                } else {
+                                    stringResource(R.string.common_save)
+                                })
                             }
                         }
                     }
@@ -6784,6 +7065,50 @@ private fun DetailScreen(
                                 Color(0xFFF4EAF0)
                             },
                         )
+                    }
+                }
+
+                // 項目C: 端末内で完結するタイトル／タグ候補。候補があるときだけ表示し、
+                // 採用はユーザーのタップ操作のみ（自動反映しない）。
+                if (suggestionTitle != null) {
+                    OrbitPanel(tone = OrbitPanelTone.SOFT) {
+                        OrbitSectionLabel("タイトル候補")
+                        Text(
+                            text = suggestionTitle,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        OrbitActionButton(
+                            onClick = { adoptSuggestedTitle() },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Icon(Icons.Outlined.Check, contentDescription = null)
+                            Spacer(Modifier.width(6.dp))
+                            OrbitActionText("このタイトルにする")
+                        }
+                    }
+                }
+                if (suggestedTagItems.isNotEmpty()) {
+                    OrbitPanel(tone = OrbitPanelTone.SOFT) {
+                        OrbitSectionLabel("タグ候補")
+                        suggestedTagItems.forEach { suggestion ->
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = LocalSuggestion.tagSuggestionReasonLabel(suggestion.reason),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                DetailTagAssignmentOptionRow(
+                                    label = suggestion.tagName,
+                                    actionLabel = "追加",
+                                    compact = true,
+                                    actionTestTag = "detail_tag_suggestion_add_${suggestion.tagId}",
+                                    onClick = { addSuggestedTag(suggestion.tagId) },
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -6830,8 +7155,8 @@ private fun DetailScreen(
                         verticalAlignment = Alignment.Top,
                     ) {
                         DetailTagSummaryPanel(
-                            title = "共有タグ",
-                            emptyText = "まだ共有タグは付いていません",
+                            title = stringResource(R.string.detail_shared_tags),
+                            emptyText = stringResource(R.string.detail_shared_tags_empty),
                             tags = visibleAssignedSyncedTags.map(DetailTagItem::SharedTag),
                             tagColorChoices = tagColorChoices,
                             onEdit = { showAddSharedTagSheet = true },
@@ -6842,8 +7167,8 @@ private fun DetailScreen(
                             modifier = Modifier.weight(1f),
                         )
                         DetailTagSummaryPanel(
-                            title = "自作タグ",
-                            emptyText = "まだ自作タグは付いていません",
+                            title = stringResource(R.string.detail_local_tags),
+                            emptyText = stringResource(R.string.detail_local_tags_empty),
                             tags = assignedLocalTagItems,
                             tagColorChoices = tagColorChoices,
                             onEdit = { showAddLocalTagSheet = true },
@@ -6856,8 +7181,8 @@ private fun DetailScreen(
                     }
                 } else {
                     DetailTagSummaryPanel(
-                        title = "自作タグ",
-                        emptyText = "まだ自作タグは付いていません",
+                        title = stringResource(R.string.detail_local_tags),
+                        emptyText = stringResource(R.string.detail_local_tags_empty),
                         tags = assignedLocalTagItems,
                         tagColorChoices = tagColorChoices,
                         onEdit = { showAddLocalTagSheet = true },
@@ -6878,7 +7203,7 @@ private fun DetailScreen(
                             },
                             modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Text("コピー")
+                            Text(stringResource(R.string.common_copy))
                         }
                     } else {
                         DetailPrimaryActionButton(
@@ -6900,9 +7225,9 @@ private fun DetailScreen(
                                         ServiceType.TIKTOK,
                                     )
                                 ) {
-                                    "元の投稿を開く ↗"
+                                    stringResource(R.string.detail_open_original_post)
                                 } else {
-                                    "リンク先を開く ↗"
+                                    stringResource(R.string.detail_open_link)
                                 },
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -6923,7 +7248,7 @@ private fun DetailScreen(
                                 },
                                 modifier = Modifier.weight(1f),
                             ) {
-                                Text("コピー")
+                                Text(stringResource(R.string.common_copy))
                             }
                         }
                         DetailSecondaryActionButton(
@@ -6937,7 +7262,13 @@ private fun DetailScreen(
                             },
                             modifier = Modifier.weight(1f),
                         ) {
-                            Text(if (current.recordState == RecordState.ARCHIVED) "アーカイブ解除" else "アーカイブ")
+                            Text(
+                                if (current.recordState == RecordState.ARCHIVED) {
+                                    stringResource(R.string.detail_unarchive)
+                                } else {
+                                    stringResource(R.string.home_bottom_archive)
+                                },
+                            )
                         }
                     }
 
@@ -6970,11 +7301,60 @@ private fun DetailScreen(
                         }
                     }
 
+                    if (showPhotoSaveAction) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            OrbitActionButton(
+                                onClick = { savePhotoToLibrary() },
+                                enabled = !isSavingPhoto,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                OrbitActionText(if (isSavingPhoto) {
+                                    stringResource(R.string.common_saving)
+                                } else {
+                                    stringResource(R.string.detail_save_to_photos)
+                                })
+                            }
+                            if (showPhotoPermissionRationale) {
+                                Text(
+                                    text = stringResource(R.string.detail_photo_permission_rationale),
+                                    modifier = Modifier.fillMaxWidth(),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                OrbitActionButton(
+                                    onClick = {
+                                        photoPermissionLauncher.launch(
+                                            android.Manifest.permission.WRITE_EXTERNAL_STORAGE,
+                                        )
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    OrbitActionText(stringResource(R.string.detail_photo_permission_grant_save))
+                                }
+                            }
+                            photoSaveMessage?.let { message ->
+                                Text(
+                                    text = message,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (photoSaveFailed) {
+                                        detailSupportingColor(MaterialTheme.colorScheme)
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                )
+                            }
+                        }
+                    }
+
                 }
 
                 OrbitPanel(tone = OrbitPanelTone.SOFT) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        OrbitSectionLabel("メモ", modifier = Modifier.weight(1f))
+                        OrbitSectionLabel(stringResource(R.string.detail_memo_section), modifier = Modifier.weight(1f))
                         IconButton(
                             onClick = {
                                 memoInput = current.memo
@@ -6983,7 +7363,7 @@ private fun DetailScreen(
                                 showMemoDialog = true
                             },
                         ) {
-                            Icon(Icons.Outlined.Edit, contentDescription = "メモを編集")
+                            Icon(Icons.Outlined.Edit, contentDescription = stringResource(R.string.detail_memo_edit))
                         }
                     }
                     Text(
@@ -7161,9 +7541,9 @@ private fun DetailMetadataAdvisory(
                     if (retrying) {
                         CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
                         Spacer(Modifier.width(5.dp))
-                        Text("再取得中…", maxLines = 1)
+                        Text(stringResource(R.string.detail_refetching), maxLines = 1)
                     } else {
-                        Text("再取得", maxLines = 1)
+                        Text(stringResource(R.string.detail_refetch), maxLines = 1)
                     }
                 }
             }
@@ -7271,11 +7651,15 @@ private fun AppMediaViewerDialog(
     items: List<SavedMediaItem>,
     title: String,
     onDismiss: () -> Unit,
+    onSaveCurrentImageToPhotos: ((SavedMediaItem) -> Unit)? = null,
+    photoSaveMessage: String? = null,
 ) {
     val pagerState = rememberPagerState(pageCount = { items.size })
     val carouselAspectRatio = remember(items) { stableMediaAspectRatio(items) }
     val dismissThresholdPx = with(LocalDensity.current) { 96.dp.toPx() }
     var downwardDragPx by remember { mutableStateOf(0f) }
+    val currentImageItem = items.getOrNull(pagerState.currentPage)
+        ?.takeIf { it.mediaType == "IMAGE" }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -7364,7 +7748,7 @@ private fun AppMediaViewerDialog(
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.Close,
-                                contentDescription = "閉じる",
+                                contentDescription = stringResource(R.string.common_close),
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
@@ -7373,7 +7757,7 @@ private fun AppMediaViewerDialog(
                     if (items.isEmpty()) {
                         OrbitPanel(tone = OrbitPanelTone.SOFT) {
                             Text(
-                                text = "保存済みメディアはありません",
+                                text = stringResource(R.string.detail_media_empty),
                                 modifier = Modifier.fillMaxWidth(),
                                 textAlign = TextAlign.Center,
                                 style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
@@ -7426,10 +7810,47 @@ private fun AppMediaViewerDialog(
                             }
                         }
                     }
+
+                    if (onSaveCurrentImageToPhotos != null && currentImageItem != null) {
+                        PhotoSaveActionButton(
+                            onSave = { onSaveCurrentImageToPhotos.invoke(currentImageItem) },
+                            message = photoSaveMessage,
+                        )
+                    }
                 }
             }
         }
 
+    }
+}
+
+/**
+ * 項目B: メディアビューア内の現在ページの画像を写真ライブラリへ保存するボタン。
+ */
+@Composable
+private fun PhotoSaveActionButton(
+    onSave: () -> Unit,
+    message: String?,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        OrbitActionButton(
+            onClick = onSave,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            OrbitActionText("この画像を写真に保存")
+        }
+        message?.let {
+            Text(
+                text = it,
+                modifier = Modifier.fillMaxWidth(),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
 
@@ -8256,8 +8677,8 @@ private fun MainMenuOverlay(
             )
             MainMenuItem(
                 icon = Icons.Outlined.AccountCircle,
-                label = "プロフィール",
-                text = { Text("プロフィール") },
+                label = stringResource(R.string.home_profile),
+                text = { Text(stringResource(R.string.home_profile)) },
                 onClick = onOpenProfile,
             )
             Spacer(
@@ -8268,7 +8689,7 @@ private fun MainMenuOverlay(
             )
             MainMenuItem(
                 icon = Icons.Outlined.ChecklistRtl,
-                label = "選択",
+                label = stringResource(R.string.home_menu_select),
                 onClick = onStartSelection,
             )
             Spacer(
@@ -8279,7 +8700,7 @@ private fun MainMenuOverlay(
             )
             MainMenuItem(
                 icon = Icons.AutoMirrored.Outlined.MenuBook,
-                label = "使い方",
+                label = stringResource(R.string.home_usage_guide),
                 onClick = onOpenUsageGuide,
             )
         }
@@ -8391,7 +8812,7 @@ private fun MainBottomNavBar(
                     Box(modifier = Modifier.weight(0.85f), contentAlignment = Alignment.Center) {
                         MainBottomNavItem(
                             icon = Icons.Outlined.Groups,
-                            label = "グループ",
+                            label = stringResource(R.string.home_bottom_groups),
                             expandedLabels = expandedLabels,
                             useWarmPalette = useWarmPalette,
                             onClick = onOpenGroups,
@@ -8400,7 +8821,8 @@ private fun MainBottomNavBar(
                     Box(modifier = Modifier.weight(1.15f), contentAlignment = Alignment.Center) {
                         MainBottomNavItem(
                             icon = Icons.Outlined.IosShare,
-                            label = "エクスポート",
+                            label = stringResource(R.string.home_bottom_export),
+                            exportStyle = true,
                             expandedLabels = expandedLabels,
                             useWarmPalette = useWarmPalette,
                             onClick = onExport,
@@ -8410,7 +8832,7 @@ private fun MainBottomNavBar(
                     Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
                         MainBottomNavItem(
                             icon = Icons.Outlined.Sell,
-                            label = "タグ",
+                            label = stringResource(R.string.home_bottom_tags),
                             expandedLabels = expandedLabels,
                             useWarmPalette = useWarmPalette,
                             onClick = onTagManage,
@@ -8419,7 +8841,7 @@ private fun MainBottomNavBar(
                     Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
                         MainBottomNavItem(
                             icon = Icons.Outlined.Archive,
-                            label = "アーカイブ",
+                            label = stringResource(R.string.home_bottom_archive),
                             expandedLabels = expandedLabels,
                             useWarmPalette = useWarmPalette,
                             onClick = onOpenArchive,
@@ -8490,7 +8912,7 @@ private fun AiProviderChooserDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("AIを選ぶ") },
+        title = { Text(stringResource(R.string.ai_chooser_title)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 AiHandoffProvider.entries.forEach { provider ->
@@ -8539,7 +8961,7 @@ private fun AiProviderChooserDialog(
         },
         confirmButton = {},
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("キャンセル") }
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_cancel)) }
         },
     )
 }
@@ -8556,13 +8978,14 @@ private val AiHandoffProvider.iconResource: Int
 private fun MainBottomNavItem(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
+    exportStyle: Boolean = false,
     selected: Boolean = false,
     enabled: Boolean = true,
     expandedLabels: Boolean = false,
     useWarmPalette: Boolean,
     onClick: () -> Unit,
 ) {
-    val isExportLabel = label == "エクスポート"
+    val isExportLabel = exportStyle
     val needsTwoLineLabel = expandedLabels
     val tint = when {
         !enabled -> if (useWarmPalette) {
@@ -8588,7 +9011,7 @@ private fun MainBottomNavItem(
             )
             .semantics { contentDescription = label }
             .padding(
-                horizontal = if (label == "エクスポート") 0.dp else 4.dp,
+                horizontal = if (isExportLabel) 0.dp else 4.dp,
                 vertical = if (needsTwoLineLabel) 4.dp else 6.dp,
             ),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -8870,4 +9293,26 @@ private fun OnboardingGuidePanel(
             }
         }
     }
+}
+
+/**
+ * 項目D: SharedTagAuthViewModel へ渡す診断情報の実値プロバイダ（Android）。
+ * - crashLogFlow: CrashLogStore から直近のクラッシュ記録を購読する Flow。
+ *   保存URL・メモ等の個人データは記録経路に入らない。
+ * - deviceInfoProvider: OS版・端末種別・地域設定のみ。個人データは含めない。
+ * 自動送信はしない。ユーザーが確認・コピーする用途に限定する。
+ */
+private fun androidDeviceDiagnosticsProviders(
+    context: Context,
+): Pair<Flow<List<String>>, () -> DeviceDiagnosticsInfo> {
+    val crashLogFlow = context.appContainer().crashLogStore.observeCrashLogLines()
+    val deviceInfoProvider: () -> DeviceDiagnosticsInfo = {
+        DeviceDiagnosticsInfo(
+            osName = "Android",
+            osVersion = Build.VERSION.RELEASE,
+            deviceModel = "${Build.MANUFACTURER} ${Build.MODEL}".trim(),
+            localeTag = context.resources.configuration.locales[0]?.toLanguageTag(),
+        )
+    }
+    return crashLogFlow to deviceInfoProvider
 }

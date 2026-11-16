@@ -95,6 +95,42 @@ SNS やメッセージで見つけた URL を後で見返したい人向けの�
 - CSV、メディア保存状態の明示出力、UI統合済みのAI receipt/draft/diff、production MCP/OpenAI提出は `docs/release/release-ops-readiness-2026-07-09.md` の P1 follow-up として扱い、未実装のまま提供済みと書かないでください。
 - AI / MCP の詳細契約は `docs/ai/` を参照してください。
 
+## Backup And Restore
+- エクスポート画面（標準モード）に「バックアップと復元」セクションがあります。エクスポート（`rinbam.zip` / `rinbam.md`）とは別の、復元用データ保全機能です。
+- バックアップ形式: `rinbam-backup` バージョン1。ZIP内に `backup.json` 1件。ファイル名は `rinbam-backup-<yyyyMMdd-HHmmss>.zip`、MIME `application/zip`。
+- 対象は端末で保存したURL全件（アーカイブ済み含む）と自作タグです。メモ・本文は全文を含みます。共有タグ・参加者情報・削除猶予状態は含みません。
+- 復元は既存データへマージします。重複は `normalizedUrl` で判定し、既存のタイトル/メモが入っている行は決して上書きしません（空欄だけ補完します）。
+- 復元結果は「追加／更新／スキップ／失敗」の件数で表示します。
+- バックアップには個人データがすべて含まれるため、書き出し時に警告を常に表示します。大切に保管してください。
+- Android の OS 自動バックアップ (`allowBackup`) は無効のままです。本機能は手動バックアップのみです。
+- 両OSとも相手方OSが書いたバックアップZIPを読み込めます（Android DEFLATE / iOS STORED 両対応）。
+
+## Photo Library Save
+- エントリ詳細画面に「写真に保存」導線があります。サムネイル画像（OG画像等）を端末の写真ライブラリへ保存します。バックエンドのメディア解析サーバーには依存しません。
+- 画像を持たないエントリでは導線を表示しません（静かに隠します）。
+- メディアビューアでも、画像ページを表示中のときだけ「この画像を写真に保存」導線が出ます（動画ページでは出ません）。
+- iOS: 写真への追加専用権限（`NSPhotoLibraryAddUsageDescription` / PHPhotoLibrary `.addOnly`）だけを要求します。拒否された場合は理由を表示します。
+- Android: API 29+ は `MediaStore.Images`（`Pictures/りんばむ`）へ権限なしで保存します。API 26-28 のみ `WRITE_EXTERNAL_STORAGE`（`maxSdkVersion=28`）の実行時許可を、理由の説明と一緒に要求します。
+- 保存形式はJPEG（iOS `UIImage` 再エンコード / Android `Bitmap` 再エンコード）。ダウンロードは既存のネットワークポリシー（URL検証・8MiB画像上限）に従います。
+
+## Local Suggestions (Title / Tag)
+- エントリ詳細画面に、端末内で作ったタイトル候補・タグ候補を表示します。外部AI API・ネットワークは使いません（オフラインで動作）。DBに保存済みのデータだけから作ります。
+- タイトル候補: タイトル未取得（手入力タイトルもページタイトルも無い）のときだけ、取得済み本文/概要/description の先頭の文から候補を1件出します。「このタイトルにする」をタップすると、既存のタイトル保存（Undo 付き）が実行されます。
+- タグ候補: 既存の自作タグから最大3件。同じサイト（ドメイン）の他エントリに付いているタグ（「同じサイトで使っています」）を、タイトル/本文と語が重なるタグ（「内容と語が重なります」）より優先します。すでに付いているタグは候補に出しません。
+- 候補は必ずユーザーがタップして採用するまで反映されません（自動保存なし）。候補がないときは何も表示しません（静かに隠します）。
+
+## Crash / Diagnostic Report (Local)
+- クラッシュ・異常終了を端末内に記録します（Android: DataStore / iOS: UserDefaults）。外部送信サービスは使いません（zero-cost・アカウント不要・オフラインで動作）。
+- 記録するのは例外シグネチャ（例外クラス名、メッセージ冒頭、スタック冒頭、タイムスタンプ）のみ。保存URL・メモ・タグ名・メールアドレス等の個人データは記録経路に入らず、万一紛れ込んでも個人データの手がかりになるキーワードで打ち切ります。保持件数は最大20件です。
+- 問い合わせ画面から診断情報（アプリ版、OS、端末種別、地域設定、直近エラーログ要約）を確認できます。**自動送信はしません**。ユーザーが内容を確認し、「コピー」して自分で問い合わせ本文へ貼り付ける運用に限定します。
+
+## Home Screen Widget
+- ホーム画面ウィジェット（Android: RemoteViews AppWidgetProvider / iOS: WidgetKit）。OS標準フレームワークのみで、新規依存関係は追加していません。
+- 表示は最小構成: 見出し「最近の保存」+ 最近保存した最大4件のタイトル一覧（新しい順、effectiveTitle 規則で解決し40字まで）。
+- **行には保存URL・メモ等の個人データを含みません**（エントリID + タイトルのみ）。
+- 行タップで該当エントリの詳細画面を開きます（削除済みなどで開けない場合はアプリ起動のみにフォールバック）。空のときは「保存はまだありません」の1行を表示します。
+- Android はホーム一覧と同じ対象条件（自分の保存のみ・ACTIVE）の Room クエリから供給し、iOS は本体アプリが app group へ書き出した ID+タイトルのスナップショットから供給します（ウィジェットがデータベースへ直接アクセスしません）。
+
 ## Build Prerequisites
 - Java 21（`./gradlew --version` の Launcher JVM / Daemon JVM が 21 系であることを確認）
   - AndroidソースのJava/Kotlin bytecode targetは互換性のため17のままで、Gradle/AGPを実行するJDK 21とは別です。
@@ -127,7 +163,7 @@ SNS やメッセージで見つけた URL を後で見返したい人向けの�
     - `URLSAVER_SUPABASE_ANON_KEY=<supabase publishable or legacy anon key>`
     - `URLSAVER_INVITE_LINK_BASE_URL=https://miyamibu.xyz`
     - `URLSAVER_CONTACT_SUPPORT_ENDPOINT_URL=https://<project-ref>.supabase.co/functions/v1/contact-support`
-    - CLI Archive/TestFlight で cloud-sharing build を作る場合だけ、`ios/Config/URLSaverSecrets.xcconfig.example` を `ios/Config/URLSaverSecrets.xcconfig` にコピーし、実値を入れて `xcodebuild ... -xcconfig ios/Config/URLSaverSecrets.xcconfig archive` のように渡す。実値入り xcconfig は gitignore 済み。
+    - CLI Archive で cloud-sharing build を作る場合だけ、`ios/Config/URLSaverSecrets.xcconfig.example` を `ios/Config/URLSaverSecrets.xcconfig` にコピーし、実値を入れて `xcodebuild ... -xcconfig ios/Config/URLSaverSecrets.xcconfig archive` のように渡す。実値入り xcconfig は gitignore 済み。TestFlight 配信は行わない（2026-11-16 オーナー決定）。
     - local-only v1.0 の App Store / Release 検証では、dev Supabase 向け `ios/Config/URLSaverSecrets.xcconfig` を `-xcconfig` で渡さない。必要なら `ios/Config/URLSaverSecrets.local-only.xcconfig` を渡し、`URLSAVER_SHARED_TAG_CLOUD_ENABLED=false` と空の Supabase URL/key を確認する。
   - Supabase Auth の Google ログイン画面に表示される `*.supabase.co` 名を変更する場合は、Supabase vanity subdomain を有効化してから `docs/release/supabase-vanity-domain-switch.md` の手順で Android / iOS / Web の URL を同時に切り替える。未有効化の `linbam.supabase.co` を先にアプリへ入れるとログイン、問い合わせ、Edge Functions が壊れる。
 - `connectedDebugAndroidTest` 実行時は接続済み端末または起動済み AVD が必要
@@ -200,8 +236,8 @@ SNS やメッセージで見つけた URL を後で見返したい人向けの�
 - `NoSuchMethodException: android.hardware.input.InputManager.getInstance`: 既知の instrumentation blocker。テストコード変更とは別問題として記録し、pass 扱いしない
 
 ## Release Build Policy
-- Phase 1a/1b は `release` の `isMinifyEnabled=false` を維持する
-- 機能整合修正と shrinker/R8 調整を分離するため、minify 有効化は別ハードニングパスで扱う
+- `release` の `isMinifyEnabled=true`（R8 有効・R8 mapping 生成前提）を正とする。過去の署名済み AAB とリリース検証スクリプトもこの前提で運用されている（2026-11-16 オーナー決定）
+- 機能整合修正と shrinker/R8 調整は分離して扱う。ルール調整が必要な場合は `proguard-rules.pro` を機能変更と混ぜずに扱う
 
 ## Verification Status (2026-04-23)
 - `./gradlew assembleDebug`: success

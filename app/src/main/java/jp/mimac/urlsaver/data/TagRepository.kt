@@ -50,6 +50,7 @@ interface TagRepository {
     suspend fun createLocalTagWithResult(name: String): CreateTagResult
     suspend fun createSyncedTagWithResult(name: String): CreateTagResult
     suspend fun findLocalTagIdByName(name: String): Long? = null
+    suspend fun getLocalTagIdsForHost(normalizedHost: String): Set<Long> = emptySet()
     suspend fun renameLocalTagWithResult(tagId: Long, name: String): CreateTagResult = CreateTagResult.Failed
     suspend fun renameSharedTagWithResult(tagId: Long, name: String): CreateTagResult = CreateTagResult.Failed
     suspend fun deleteTag(tagId: Long)

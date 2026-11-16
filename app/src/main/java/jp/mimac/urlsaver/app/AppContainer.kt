@@ -11,11 +11,15 @@ import jp.mimac.urlsaver.data.AndroidSharedTagUpdateNotifier
 import jp.mimac.urlsaver.data.AccountDeletionRequestStore
 import jp.mimac.urlsaver.data.SharedPreferencesAccountDeletionRequestStore
 import jp.mimac.urlsaver.data.AccountOperationFence
+import jp.mimac.urlsaver.data.BackupRepository
+import jp.mimac.urlsaver.data.DefaultBackupRepository
 import jp.mimac.urlsaver.data.AiTransparencyRepository
 import jp.mimac.urlsaver.data.ChatGptPersonalLinkSyncRepository
 import jp.mimac.urlsaver.data.ChatGptPersonalLinkSyncSettingsStore
 import jp.mimac.urlsaver.data.ConfiguredContactSupportClient
 import jp.mimac.urlsaver.data.ContactSupportClient
+import jp.mimac.urlsaver.data.CrashLogStore
+import jp.mimac.urlsaver.data.DataStoreCrashLogStore
 import jp.mimac.urlsaver.data.DataStoreEntryCardDisplayModeStore
 import jp.mimac.urlsaver.data.DataStoreHomeBackgroundStyleStore
 import jp.mimac.urlsaver.data.DataStoreTagColorStore
@@ -125,6 +129,9 @@ class AppContainer(context: Context) {
     }
     val tagColorStore: TagColorStore by lazy {
         DataStoreTagColorStore(appContext)
+    }
+    val crashLogStore: CrashLogStore by lazy {
+        DataStoreCrashLogStore(appContext)
     }
     val serviceFilterOrderStore: ServiceFilterOrderStore by lazy {
         DataStoreServiceFilterOrderStore(appContext)
@@ -344,6 +351,23 @@ class AppContainer(context: Context) {
             syncBeforeExport = { sharedTagSyncCoordinator.syncCurrentSession() },
             clock = clock,
             appVersion = BuildConfig.VERSION_NAME,
+            archiveDirectory = File(appContext.cacheDir, "exports"),
+        )
+    }
+
+    /**
+     * 項目A: 本物のバックアップ／復元。
+     * エクスポートと同じ一時領域（cacheDir/exports）と所有マーカー慣行を使う。
+     */
+    val backupRepository: BackupRepository by lazy {
+        DefaultBackupRepository(
+            database = database,
+            urlEntryDao = database.urlEntryDao(),
+            tagDao = database.tagDao(),
+            clock = clock,
+            appVersion = BuildConfig.VERSION_NAME,
+            usageSummaryDataSource = usageSummaryDataSource,
+            scheduler = scheduler,
             archiveDirectory = File(appContext.cacheDir, "exports"),
         )
     }

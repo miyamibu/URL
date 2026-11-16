@@ -1286,6 +1286,44 @@ final class ExportArchiveBuilderTests: XCTestCase {
         XCTAssertTrue(rootSource.contains("AIProviderIconView"))
     }
 
+    /// 項目A: バックアップUIは個人データ警告を常に表示し、準備→保存先選択→破棄の
+    /// ライフサイクルと件数表示の契約をソース上に保つ（Android ExportScreenTest 対応）。
+    func testBackupSectionSourceKeepsBackupContractVisible() throws {
+        let source = try String(contentsOf: exportSheetSourceURL(), encoding: .utf8)
+
+        // 個人データ警告は常に表示する
+        XCTAssertTrue(source.contains("RinbamBackup.personalDataWarning"))
+        XCTAssertTrue(source.contains("sectionLabel(\"バックアップと復元\")"))
+        XCTAssertTrue(source.contains("Text(\"バックアップを作成\")"))
+        XCTAssertTrue(source.contains("Text(\"バックアップを復元\")"))
+        // 復元結果は 追加／更新／スキップ／失敗 の件数表示
+        XCTAssertTrue(source.contains("復元しました：追加\\(result.added)件・更新\\(result.merged)件・"))
+        XCTAssertTrue(source.contains("スキップ\\(result.skipped)件・失敗\\(result.failed)件"))
+        // 準備済みバックアップは保存先選択（fileExporter 相当）を経由し、使い終えたら破棄する
+        XCTAssertTrue(source.contains("ExportDocumentPicker(fileURL: preparedBackupArchive.fileURL)"))
+        XCTAssertTrue(source.contains("model.releasePreparedBackupArchive(preparedBackupArchive)"))
+        XCTAssertTrue(source.contains("invalidatePreparedBackup()"))
+        // 復元は application/zip のドキュメントピッカーで選ばせる
+        XCTAssertTrue(source.contains("UIDocumentPickerViewController(forOpeningContentTypes: [zipType], asCopy: true)"))
+        XCTAssertTrue(source.contains("UTType(mimeType: RinbamBackup.mimeType)"))
+        // 一時ディレクトリの所有プレフィックス検査に backup を含める
+        XCTAssertTrue(source.contains("rinbam-backup-task-"))
+    }
+
+    /// 項目A: AppModelのバックアップラッパーは件数を返し、準備済みアーカイブの
+    /// 破棄経路が揃っている（Android ExportViewModel 契約対応）。
+    func testBackupAppModelSourceRestoresWithResultCountsAndNeverLeaksPreparedArchive() throws {
+        let source = try String(contentsOf: appModelSourceURL(), encoding: .utf8)
+
+        XCTAssertTrue(source.contains("func prepareBackupArchive()"))
+        XCTAssertTrue(source.contains("func releasePreparedBackupArchive(_ archive: PreparedExportArchive)"))
+        XCTAssertTrue(source.contains("func restoreBackupArchive(data: Data)"))
+        XCTAssertTrue(source.contains("directoryURL.lastPathComponent.hasPrefix(\"rinbam-backup-task-\")"))
+        XCTAssertTrue(source.contains("let document = try BackupArchiveBuilder.parseBackupArchive(data: data)"))
+        XCTAssertTrue(source.contains("let result = try services.repository.restoreBackup(document)"))
+        XCTAssertTrue(source.contains("await reload()"))
+    }
+
     func testShareSaveRefreshesWhenTheAppReturnsToForeground() throws {
         let appSource = try String(contentsOf: appEntrySourceURL(), encoding: .utf8)
         XCTAssertTrue(appSource.contains("@Environment(\\.scenePhase) private var scenePhase"))

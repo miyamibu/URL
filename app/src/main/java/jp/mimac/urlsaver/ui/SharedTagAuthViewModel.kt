@@ -24,6 +24,8 @@ import jp.mimac.urlsaver.data.SharedTagAuthSession
 import jp.mimac.urlsaver.data.TagRepository
 import jp.mimac.urlsaver.data.UserProfileStore
 import jp.mimac.urlsaver.domain.BillingPeriod
+import jp.mimac.urlsaver.domain.DeviceDiagnosticsInfo
+import jp.mimac.urlsaver.domain.DiagnosticsReportRules
 import jp.mimac.urlsaver.domain.FeatureEntitlements
 import jp.mimac.urlsaver.domain.PlanType
 import jp.mimac.urlsaver.domain.SharedTagAccountDeletionResult
@@ -38,8 +40,10 @@ import jp.mimac.urlsaver.domain.UserProfile
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -62,6 +66,8 @@ class SharedTagAuthViewModel(
     private val authSessionProvider: SharedTagAuthSessionProvider? = null,
     private val pendingInviteStore: PendingInviteStore? = null,
     localAccountCleanupStore: LocalAccountCleanupStore = NoopLocalAccountCleanupStore,
+    private val crashLogProvider: Flow<List<String>> = flowOf(emptyList()),
+    private val deviceInfoProvider: () -> DeviceDiagnosticsInfo = { DeviceDiagnosticsInfo() },
 ) : ViewModel() {
 
     private var lastBillingRefreshUserId: String? = null
@@ -438,6 +444,31 @@ class SharedTagAuthViewModel(
             is ContactSupportResult.Failure -> ContactSupportUiResult.Failure(result.message)
         }
     }
+
+    /**
+     * 項目D: 診断情報の本文を作る。ユーザーが確認してコピーする用途。
+     * 個人データ（保存URL・メモ等）は含めない（DiagnosticsReportRules が保証）。
+     * 自動送信はしない。
+     */
+    val diagnosticReport: StateFlow<String> = combine(
+        crashLogProvider,
+        flowOf(deviceInfoProvider()),
+    ) { crashLogLines, device ->
+        DiagnosticsReportRules.diagnosticReportBody(
+            appName = "りんばむ",
+            appVersion = BuildConfig.VERSION_NAME,
+            osName = device.osName ?: "Android",
+            osVersion = device.osVersion.orEmpty(),
+            deviceModel = device.deviceModel.orEmpty(),
+            localeTag = device.localeTag,
+            crashLogLines = crashLogLines,
+            generatedAtEpochMillis = System.currentTimeMillis(),
+        )
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5_000),
+        initialValue = "",
+    )
 }
 
 private fun linkedIdentityProviderState(

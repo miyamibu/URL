@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import UniformTypeIdentifiers
 import UIKit
 
 enum AIPromptPreset: String, CaseIterable, Identifiable {
@@ -192,6 +193,16 @@ struct ExportSheet: View {
     @State private var isPreparingChatGpt = false
     @State private var errorMessage: String?
     @State private var successMessage: String?
+    // 項目A: バックアップ／復元のUI状態（Android BackupUiState と同じ役割分担）。
+    @State private var isPreparingBackup = false
+    @State private var isRestoringBackup = false
+    @State private var preparedBackupArchive: PreparedExportArchive?
+    @State private var backupErrorMessage: String?
+    @State private var backupSuccessMessage: String?
+    @State private var lastBackupRestoreResult: RinbamBackupRestoreResult?
+    @State private var isShowingBackupExporter = false
+    @State private var isShowingBackupImporter = false
+    @State private var backupPrepareTask: Task<Void, Never>?
     // 項目4: AI共有の書き出し形式スイッチ（既定ZIP=現行どおり。対象集合は形式によらず同一）
     @State private var chatGptSelectedFormat: AIHandoffExportFormat = .zip
     @State private var shareItems: [Any] = []
@@ -340,6 +351,9 @@ struct ExportSheet: View {
                                     .frame(maxWidth: .infinity, alignment: .leading)
                             }
 
+                            sectionLabel("バックアップと復元")
+                            backupRestoreSection
+
                             exportControlSheet
                         }
                         .padding(.horizontal, 16)
@@ -378,8 +392,30 @@ struct ExportSheet: View {
                 }
             }
         }
+        .sheet(isPresented: $isShowingBackupExporter, onDismiss: {
+            // 保存完了・キャンセル両方で一時ファイルを破棄する（標準エクスポートと対称）。
+            invalidatePreparedBackup()
+        }) {
+            if let preparedBackupArchive {
+                ExportDocumentPicker(fileURL: preparedBackupArchive.fileURL) { savedURL in
+                    if let savedURL {
+                        backupSuccessMessage = "\(savedURL.lastPathComponent) を保存しました"
+                    }
+                    isShowingBackupExporter = false
+                }
+            }
+        }
+        .sheet(isPresented: $isShowingBackupImporter, onDismiss: {
+            isRestoringBackup = false
+        }) {
+            BackupDocumentImporter { pickedURL in
+                isShowingBackupImporter = false
+                guard let pickedURL else { return }
+                restoreBackupFrom(url: pickedURL)
+            }
+        }
         .onDisappear {
-            if !isShowingFileExporter && !isShowingShareSheet {
+            if !isShowingFileExporter && !isShowingShareSheet && !isShowingBackupExporter {
                 cancelStandardExportTask()
                 chatGptPreviewTask?.cancel()
                 chatGptPreparationTask?.cancel()
@@ -387,6 +423,8 @@ struct ExportSheet: View {
                     invalidatePreparedChatGptFile(force: true)
                 }
                 cleanupStandardExportFile()
+                cancelBackupPrepareTask()
+                invalidatePreparedBackup()
             }
         }
     }
@@ -790,6 +828,150 @@ struct ExportSheet: View {
             RoundedRectangle(cornerRadius: 30, style: .continuous)
                 .stroke(AppPalette.outlineSoft, lineWidth: 1.2)
         )
+    }
+
+    /// 項目A: バックアップ／復元セクション。
+    /// - 常に個人データ警告を表示する（RinbamBackup.personalDataWarning）。
+    /// - 書き出しは「バックアップを作成」。復元はドキュメントピッカーで選んだ
+    ///   rinbam-backup-*.zip を現在のデータへマージする。
+    /// - 復元結果は 追加／更新／スキップ／失敗 の件数で表示する。
+    private var backupRestoreSection: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(RinbamBackup.personalDataWarning)
+                .font(.system(size: 13))
+                .foregroundStyle(AppPalette.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if let backupErrorMessage {
+                Text(backupErrorMessage)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(AppPalette.danger)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let backupSuccessMessage {
+                Text(backupSuccessMessage)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(AppPalette.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let lastBackupRestoreResult {
+                Text(backupRestoreResultMessage(lastBackupRestoreResult))
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(AppPalette.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: 8) {
+                AppActionButton(tone: .primary, enabled: !isBackupBusy) {
+                    requestBackup()
+                } label: {
+                    if isPreparingBackup {
+                        HStack(spacing: 10) {
+                            ProgressView().tint(AppPalette.textPrimary)
+                            Text("準備しています")
+                        }
+                    } else {
+                        Text("バックアップを作成")
+                    }
+                }
+                AppActionButton(tone: .secondary, enabled: !isBackupBusy) {
+                    clearBackupMessages()
+                    isShowingBackupImporter = true
+                } label: {
+                    if isRestoringBackup {
+                        HStack(spacing: 10) {
+                            ProgressView().tint(Color.white.opacity(0.95))
+                            Text("復元しています")
+                        }
+                    } else {
+                        Text("バックアップを復元")
+                    }
+                }
+            }
+        }
+        .padding(16)
+        .background(AppPalette.surface, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .stroke(AppPalette.outlineSoft, lineWidth: 1.2)
+        )
+    }
+
+    /// Android ExportViewModel.backupRestoreResultMessage と同じ文言。
+    private func backupRestoreResultMessage(_ result: RinbamBackupRestoreResult) -> String {
+        "復元しました：追加\(result.added)件・更新\(result.merged)件・スキップ\(result.skipped)件・失敗\(result.failed)件"
+    }
+
+    private var isBackupBusy: Bool {
+        isPreparingBackup || isRestoringBackup || preparedBackupArchive != nil
+    }
+
+    /// バックアップ作成: アーカイブを準備し、保存先選択（fileExporter 相当）へ渡す。
+    private func requestBackup() {
+        guard !isBackupBusy else { return }
+        backupPrepareTask?.cancel()
+        clearBackupMessages()
+        invalidatePreparedBackup()
+        isPreparingBackup = true
+        backupPrepareTask = Task { @MainActor in
+            defer { isPreparingBackup = false }
+            do {
+                let archive = try await model.prepareBackupArchive()
+                try Task.checkCancellation()
+                preparedBackupArchive = archive
+                isShowingBackupExporter = true
+            } catch is CancellationError {
+                // キャンセル時は黙って戻す（Androidと同じ）。
+            } catch {
+                backupErrorMessage = "バックアップを作成できませんでした。もう一度お試しください。"
+            }
+        }
+    }
+
+    /// 復元: 選んだバックアップZIPを読み込み、現在のデータへマージする。
+    private func restoreBackupFrom(url pickedURL: URL) {
+        guard !isBackupBusy else { return }
+        guard pickedURL.startAccessingSecurityScopedResource() else {
+            backupErrorMessage = "バックアップを復元できませんでした。"
+            return
+        }
+        let shouldStopAccess = true
+        isRestoringBackup = true
+        backupPrepareTask = Task { @MainActor in
+            defer {
+                if shouldStopAccess { pickedURL.stopAccessingSecurityScopedResource() }
+                isRestoringBackup = false
+            }
+            do {
+                let data = try Data(contentsOf: pickedURL)
+                try Task.checkCancellation()
+                let result = try await model.restoreBackupArchive(data: data)
+                try Task.checkCancellation()
+                lastBackupRestoreResult = result
+            } catch is CancellationError {
+            } catch let error as RinbamBackupError {
+                backupErrorMessage = error.userMessage
+            } catch {
+                backupErrorMessage = "バックアップを復元できませんでした。"
+            }
+        }
+    }
+
+    private func clearBackupMessages() {
+        backupErrorMessage = nil
+        backupSuccessMessage = nil
+    }
+
+    private func cancelBackupPrepareTask() {
+        backupPrepareTask?.cancel()
+        backupPrepareTask = nil
+        isPreparingBackup = false
+    }
+
+    /// 準備済みバックアップ一時ファイルを破棄する（所有ディレクトリのみ）。
+    private func invalidatePreparedBackup() {
+        if let preparedBackupArchive {
+            model.releasePreparedBackupArchive(preparedBackupArchive)
+        }
+        preparedBackupArchive = nil
     }
 
     private var exportHeader: some View {
@@ -1380,7 +1562,8 @@ struct ExportSheet: View {
         let directoryURL = fileURL.deletingLastPathComponent()
         let directoryName = directoryURL.lastPathComponent
         guard directoryName.hasPrefix("rinbam-chatgpt-task-") ||
-                directoryName.hasPrefix("rinbam-export-task-") else { return }
+                directoryName.hasPrefix("rinbam-export-task-") ||
+                directoryName.hasPrefix("rinbam-backup-task-") else { return }
         try? FileManager.default.removeItem(at: directoryURL)
     }
 
@@ -1650,6 +1833,43 @@ private struct ExportDocumentPicker: UIViewControllerRepresentable {
 
     func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
         let picker = UIDocumentPickerViewController(forExporting: [fileURL], asCopy: true)
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_ uiViewController: UIDocumentPickerViewController, context: Context) {}
+
+    final class Coordinator: NSObject, UIDocumentPickerDelegate {
+        private let onFinish: (URL?) -> Void
+
+        init(onFinish: @escaping (URL?) -> Void) {
+            self.onFinish = onFinish
+        }
+
+        func documentPicker(
+            _ controller: UIDocumentPickerViewController,
+            didPickDocumentsAt urls: [URL]
+        ) {
+            onFinish(urls.first)
+        }
+
+        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+            onFinish(nil)
+        }
+    }
+}
+
+/// 項目A: 復元用ドキュメントピッカー。application/zip のバックアップファイルだけを選ばせる。
+private struct BackupDocumentImporter: UIViewControllerRepresentable {
+    let onFinish: (URL?) -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(onFinish: onFinish)
+    }
+
+    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+        let zipType = UTType(mimeType: RinbamBackup.mimeType) ?? UTType.zip
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [zipType], asCopy: true)
         picker.delegate = context.coordinator
         return picker
     }

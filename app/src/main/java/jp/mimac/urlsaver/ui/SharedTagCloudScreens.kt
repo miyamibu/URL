@@ -2,6 +2,8 @@ package jp.mimac.urlsaver.ui
 
 import android.Manifest
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
@@ -129,6 +131,8 @@ import jp.mimac.urlsaver.ui.theme.homeBackgroundGradientColors
 import jp.mimac.urlsaver.ui.theme.homeBackgroundLabel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -218,6 +222,8 @@ fun SharedTagCloudAuthScreen(
     var contactAttemptFingerprint by remember { mutableStateOf<String?>(null) }
     var contactError by remember { mutableStateOf<String?>(null) }
     var isSendingContact by remember { mutableStateOf(false) }
+    var diagnosticReportText by remember { mutableStateOf<String?>(null) }
+    var diagnosticCopyMessage by remember { mutableStateOf<String?>(null) }
     var promoCode by remember { mutableStateOf(initialPromoCode.orEmpty()) }
     var promoMessage by remember { mutableStateOf<String?>(null) }
     var isRedeemingPromoCode by remember { mutableStateOf(false) }
@@ -282,6 +288,17 @@ fun SharedTagCloudAuthScreen(
         viewModel.refreshPendingInvite()
     }
 
+    // 項目D: 問い合わせ画面を開いたとき、ユーザーが内容を確認できるよう診断情報を用意する。
+    // 自動送信はしない。コピーはユーザー操作のみ。
+    LaunchedEffect(showContactPage) {
+        if (showContactPage) {
+            viewModel.diagnosticReport
+                .filter { report -> report.isNotBlank() }
+                .first()
+                .also { report -> diagnosticReportText = report }
+        }
+    }
+
     fun openContactPage() {
         contactEmail = cloudState.signedInEmail.orEmpty().ifBlank { email }
         contactName = profile.trimmedDisplayName
@@ -290,6 +307,8 @@ fun SharedTagCloudAuthScreen(
         contactAttemptFingerprint = null
         contactError = null
         supportMessage = null
+        diagnosticReportText = null
+        diagnosticCopyMessage = null
         showContactPage = true
     }
 
@@ -299,6 +318,17 @@ fun SharedTagCloudAuthScreen(
             contactAttemptFingerprint = null
         }
         contactError = null
+    }
+
+    fun copyDiagnosticReport() {
+        val report = diagnosticReportText ?: return
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        if (clipboard == null) {
+            diagnosticCopyMessage = "コピーできませんでした"
+            return
+        }
+        clipboard.setPrimaryClip(ClipData.newPlainText("診断情報", report))
+        diagnosticCopyMessage = "診断情報をコピーしました"
     }
 
     fun sendContact() {
@@ -472,6 +502,8 @@ fun SharedTagCloudAuthScreen(
                         name = contactName,
                         body = contactBody,
                         error = contactError,
+                        diagnosticReport = diagnosticReportText,
+                        diagnosticCopyMessage = diagnosticCopyMessage,
                         onEmailChange = {
                             contactEmail = it
                             contactInputChanged()
@@ -484,6 +516,7 @@ fun SharedTagCloudAuthScreen(
                             contactBody = it
                             contactInputChanged()
                         },
+                        onCopyDiagnosticReport = ::copyDiagnosticReport,
                         isSending = isSendingContact,
                         onSend = ::sendContact,
                     )
@@ -2169,9 +2202,12 @@ private fun ContactSupportPage(
     name: String,
     body: String,
     error: String?,
+    diagnosticReport: String?,
+    diagnosticCopyMessage: String?,
     onEmailChange: (String) -> Unit,
     onNameChange: (String) -> Unit,
     onBodyChange: (String) -> Unit,
+    onCopyDiagnosticReport: () -> Unit,
     isSending: Boolean,
     onSend: () -> Unit,
 ) {
@@ -2213,6 +2249,53 @@ private fun ContactSupportPage(
             text = it,
             color = MaterialTheme.colorScheme.error,
         )
+    }
+    // 項目D: 診断情報（端末内記録のみ・個人データなし・自動送信なし）。
+    // 内容を確認してもらった上で、コピーして自由に本文へ貼り付けてもらう。
+    if (diagnosticReport != null) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(MaterialTheme.shapes.medium)
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = "診断情報",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = "不具合の調査に役立てるための情報です。保存されたURLやメモは含まれません。" +
+                    "共有する場合は、下のボタンでコピーして問い合わせ内容に貼り付けてください。" +
+                    "自動的に送信されることはありません。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = diagnosticReport,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 220.dp)
+                    .verticalScroll(rememberScrollState()),
+            )
+            OutlinedButton(
+                onClick = onCopyDiagnosticReport,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("診断情報をコピー")
+            }
+            diagnosticCopyMessage?.let {
+                Text(
+                    text = it,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
     }
     Button(
         onClick = onSend,

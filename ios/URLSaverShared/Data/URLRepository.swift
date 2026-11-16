@@ -222,6 +222,28 @@ final class URLRepository: @unchecked Sendable {
         return assignments
     }
 
+    /// 項目C: 同一正規化ホストのエントリに付いている自作タグのID集合
+    /// （ローカル提案の SAME_DOMAIN 元データ）。DBに保存済みのデータのみ使う。
+    func loadLocalTagIDsForHost(_ normalizedHost: String) throws -> Set<Int64> {
+        let host = normalizedHost.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !host.isEmpty else { return [] }
+        let ids = try database.fetchMany(
+            sql: """
+            SELECT DISTINCT local_tags.id
+            FROM local_tags
+            INNER JOIN local_tag_entries
+                ON local_tag_entries.tag_id = local_tags.id
+            INNER JOIN url_entries
+                ON url_entries.id = local_tag_entries.entry_id
+            WHERE url_entries.normalized_host = ?;
+            """,
+            binds: [sql(host)]
+        ) { statement in
+            sqlite3_column_int64(statement, 0)
+        }
+        return Set(ids)
+    }
+
     func createLocalTag(name rawName: String) throws -> LocalTagSummary? {
         guard let normalized = normalizeLocalTagName(rawName) else { return nil }
         let now = Date()
@@ -443,6 +465,386 @@ final class URLRepository: @unchecked Sendable {
     func loadEntry(id: Int64) throws -> URLRecord? {
         let statementSQL = "SELECT * FROM url_entries WHERE id = ? LIMIT 1;"
         return try fetchOne(sql: statementSQL, binds: [sql(id)])
+    }
+
+    // MARK: - 項目A: バックアップ／復元
+
+    /// バックアップ復元: 既存データへ黙って上書きせずマージする。
+    /// - 追加=新規挿入、更新=既存行への昇格・タイトル/メモ補完・タグ追加、
+    ///   スキップ=変更なし、失敗=形式不正・上限到達・列挙子不明行
+    /// - 既存の userTitle / memo が空でない限り決して上書きしない（ユーザー編集優先）
+    /// - PENDING_DELETE は一時状態のため ACTIVE/ARCHIVED へ格下げして復元する
+    /// - 個人URL上限に達した行は失敗として数える（中断しない）
+    func restoreBackup(_ document: RinbamBackupDocument) throws -> RinbamBackupRestoreResult {
+        try database.transaction {
+            let now = Date()
+            var tagIDsByNormalizedName: [String: Int64] = [:]
+            var added = 0
+            var merged = 0
+            var skipped = 0
+            var failed = 0
+            // 紐づきのない自作タグも復元対象として残す。
+            for rawTagName in document.tags {
+                _ = try? resolveOrCreateBackupLocalTag(rawTagName, into: &tagIDsByNormalizedName, now: now)
+            }
+            var seenNormalizedURLs = Set<String>()
+            for documentEntry in document.entries {
+                guard let entry = try Self.restorableEntry(from: documentEntry, now: now) else {
+                    failed += 1
+                    continue
+                }
+                guard seenNormalizedURLs.insert(entry.normalizedURL).inserted else {
+                    // バックアップ内で正規化URLが重複している行は失敗扱い（黙って上書きしない）。
+                    failed += 1
+                    continue
+                }
+                if let existing = try findExisting(normalizedURL: entry.normalizedURL) {
+                    var updatedTitle = existing.userTitle
+                    var updatedMemo = existing.memo
+                    var updatedRecordState = existing.recordState
+                    var updatedArchivedAt = existing.archivedAt
+                    var updatedPendingDeletionUntil = existing.pendingDeletionUntil
+                    var updatedLocalProvenanceCount = existing.localProvenanceCount
+                    var changed = false
+                    if updatedLocalProvenanceCount <= 0 {
+                        // 既存の保存契約（共有のみエントリの昇格）に従う。
+                        guard try canCreatePersonalEntry() else {
+                            failed += 1
+                            continue
+                        }
+                        updatedLocalProvenanceCount = 1
+                        updatedRecordState = .active
+                        updatedArchivedAt = nil
+                        updatedPendingDeletionUntil = nil
+                        changed = true
+                    }
+                    let backupUserTitle = URLRules.normalizeUserTitle(documentEntry.userTitle)
+                    if updatedTitle?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false,
+                       let backupUserTitle {
+                        updatedTitle = backupUserTitle
+                        changed = true
+                    }
+                    let backupMemo = Self.normalizedRestoredMemo(documentEntry.memo)
+                    if updatedMemo.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                       !backupMemo.isEmpty {
+                        updatedMemo = backupMemo
+                        changed = true
+                    }
+                    let existingTagIDs = Set(try loadLocalTagsForEntry(entryID: existing.id).map(\.id))
+                    var newTagIDs: [Int64] = []
+                    for rawTagName in documentEntry.tagNames {
+                        guard let tagID = try resolveOrCreateBackupLocalTag(
+                            rawTagName,
+                            into: &tagIDsByNormalizedName,
+                            now: now
+                        ) else { continue }
+                        if !existingTagIDs.contains(tagID), !newTagIDs.contains(tagID) {
+                            newTagIDs.append(tagID)
+                        }
+                    }
+                    if !changed && newTagIDs.isEmpty {
+                        skipped += 1
+                        continue
+                    }
+                    merged += 1
+                    try persistBackupMerge(
+                        entryID: existing.id,
+                        userTitle: updatedTitle,
+                        memo: updatedMemo,
+                        recordState: updatedRecordState,
+                        archivedAt: updatedArchivedAt,
+                        pendingDeletionUntil: updatedPendingDeletionUntil,
+                        localProvenanceCount: updatedLocalProvenanceCount,
+                        newTagIDs: newTagIDs,
+                        now: now,
+                        metadataState: existing.metadataState,
+                        metadataRequestedAt: existing.metadataRequestedAt,
+                        metadataFetchedAt: existing.metadataFetchedAt
+                    )
+                } else {
+                    guard try canCreatePersonalEntry() else {
+                        failed += 1
+                        continue
+                    }
+                    let entryID = try insert(
+                        sql: Self.backupInsertSQL,
+                        binds: Self.backupInsertBinds(for: entry)
+                    )
+                    added += 1
+                    for rawTagName in documentEntry.tagNames {
+                        guard let tagID = try resolveOrCreateBackupLocalTag(
+                            rawTagName,
+                            into: &tagIDsByNormalizedName,
+                            now: now
+                        ) else { continue }
+                        _ = try assignLocalTag(entryID: entryID, tagID: tagID)
+                    }
+                    if Self.shouldEnqueueMetadataAfterRestore(
+                        state: entry.metadataState,
+                        requestedAt: entry.metadataRequestedAt,
+                        fetchedAt: entry.metadataFetchedAt
+                    ) {
+                        try markMetadataPending(entryID: entryID, requestedAt: now)
+                    }
+                }
+            }
+            return RinbamBackupRestoreResult(
+                added: added,
+                merged: merged,
+                skipped: skipped,
+                failed: failed
+            )
+        }
+    }
+
+    /// Android BackupRepository.maybeEnqueueMetadata と同じ再取得キュー条件。
+    private static func shouldEnqueueMetadataAfterRestore(
+        state: MetadataState,
+        requestedAt: Date?,
+        fetchedAt: Date?
+    ) -> Bool {
+        switch state {
+        case .ready, .unavailable:
+            return false
+        case .failed:
+            return true
+        case .pending:
+            return requestedAt == nil && fetchedAt == nil
+        }
+    }
+
+    private static let backupInsertSQL = """
+    INSERT INTO url_entries (
+        original_url,
+        normalized_url,
+        display_url,
+        open_url,
+        normalized_host,
+        raw_source_host,
+        service_type,
+        content_context,
+        user_title,
+        fetched_title,
+        fetched_author_name,
+        fetched_body,
+        fetched_body_kind,
+        body_summary,
+        description,
+        memo,
+        thumbnail_url,
+        badge_image_url,
+        canonical_id,
+        metadata_state,
+        metadata_error,
+        metadata_requested_at,
+        metadata_fetched_at,
+        record_state,
+        local_provenance_count,
+        shared_reference_count,
+        created_at,
+        updated_at,
+        archived_at,
+        pending_deletion_until
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+    """
+
+    /// バックアップ行を検証・正規化してINSERT可能なレコードへ変換する。
+    /// 復元できない行（列挙子不明・URL空）はnilを返し、呼び出し元は失敗と数える。
+    private static func restorableEntry(
+        from document: RinbamBackupEntry,
+        now: Date
+    ) throws -> URLRecord? {
+        guard let serviceType = BackupArchiveBuilder.decodeEnumValue(ServiceType.self, document.serviceType),
+              let contentContext = BackupArchiveBuilder.decodeEnumValue(ContentContext.self, document.contentContext),
+              let recordState = BackupArchiveBuilder.decodeEnumValue(RecordState.self, document.recordState),
+              let metadataState = BackupArchiveBuilder.decodeEnumValue(MetadataState.self, document.metadataState) else {
+            return nil
+        }
+        let metadataError: MetadataError?
+        if let rawError = document.metadataError {
+            guard let decoded = BackupArchiveBuilder.decodeEnumValue(MetadataError.self, rawError) else {
+                return nil
+            }
+            metadataError = decoded
+        } else {
+            metadataError = nil
+        }
+        let bodyKind: MetadataBodyKind?
+        if let rawKind = document.fetchedBodyKind {
+            guard let decoded = BackupArchiveBuilder.decodeEnumValue(MetadataBodyKind.self, rawKind) else {
+                return nil
+            }
+            bodyKind = decoded
+        } else {
+            bodyKind = nil
+        }
+        guard !document.normalizedUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return nil
+        }
+        // 削除猶予は一時状態のため復元しない。アーカイブ状態だけを保全する。
+        let effectiveRecordState: RecordState
+        let effectiveArchivedAt: Date?
+        switch recordState {
+        case .pendingDelete:
+            effectiveRecordState = document.archivedAt != nil ? .archived : .active
+            effectiveArchivedAt = document.archivedAt.map(BackupArchiveBuilder.date(fromMilliseconds:))
+        case .active:
+            effectiveRecordState = .active
+            effectiveArchivedAt = nil
+        case .archived:
+            effectiveRecordState = .archived
+            effectiveArchivedAt = document.archivedAt.map(BackupArchiveBuilder.date(fromMilliseconds:))
+                ?? BackupArchiveBuilder.date(fromMilliseconds: document.createdAt)
+        }
+        let createdAt = BackupArchiveBuilder.date(fromMilliseconds: document.createdAt)
+        let updatedAt = BackupArchiveBuilder.date(fromMilliseconds: document.updatedAt)
+        return URLRecord(
+            id: -1,
+            originalURL: document.originalUrl,
+            normalizedURL: document.normalizedUrl,
+            displayURL: document.displayUrl,
+            openURL: document.openUrl,
+            normalizedHost: document.normalizedHost,
+            rawSourceHost: document.rawSourceHost,
+            collectionID: 1,
+            serviceType: serviceType,
+            contentContext: contentContext,
+            userTitle: URLRules.normalizeUserTitle(document.userTitle),
+            fetchedTitle: document.fetchedTitle,
+            fetchedAuthorName: document.fetchedAuthorName,
+            fetchedBody: document.fetchedBody,
+            fetchedBodyKind: bodyKind,
+            bodySummary: document.bodySummary,
+            description: document.description,
+            memo: Self.normalizedRestoredMemo(document.memo),
+            thumbnailURL: document.thumbnailUrl,
+            badgeImageURL: document.badgeImageUrl,
+            canonicalID: document.canonicalId,
+            metadataState: metadataState,
+            metadataError: metadataError,
+            metadataRequestedAt: document.metadataRequestedAt.map(BackupArchiveBuilder.date(fromMilliseconds:)),
+            metadataFetchedAt: document.metadataFetchedAt.map(BackupArchiveBuilder.date(fromMilliseconds:)),
+            recordState: effectiveRecordState,
+            localProvenanceCount: max(document.localProvenanceCount, 1),
+            sharedReferenceCount: 0,
+            createdAt: createdAt,
+            updatedAt: max(updatedAt, createdAt, .distantPast),
+            archivedAt: effectiveArchivedAt,
+            pendingDeletionUntil: nil
+        )
+    }
+
+    /// 復元メモの正規化。2000字超はトリム（saveMemoと同じ契約）。
+    private static func normalizedRestoredMemo(_ raw: String) -> String {
+        let memo = URLRules.normalizeMemo(raw)
+        guard !memo.isEmpty, !URLRules.isMemoLengthValid(memo) else { return memo }
+        return String(memo.prefix(2000))
+    }
+
+    private func persistBackupMerge(
+        entryID: Int64,
+        userTitle: String?,
+        memo: String,
+        recordState: RecordState,
+        archivedAt: Date?,
+        pendingDeletionUntil: Date?,
+        localProvenanceCount: Int,
+        newTagIDs: [Int64],
+        now: Date,
+        metadataState: MetadataState,
+        metadataRequestedAt: Date?,
+        metadataFetchedAt: Date?
+    ) throws {
+        try execute(
+            """
+            UPDATE url_entries
+            SET user_title = ?,
+                memo = ?,
+                record_state = ?,
+                archived_at = ?,
+                pending_deletion_until = ?,
+                local_provenance_count = ?,
+                updated_at = ?
+            WHERE id = ?;
+            """,
+            binds: [
+                sql(userTitle),
+                sql(memo),
+                sql(recordState.rawValue),
+                sql(archivedAt?.timeIntervalSince1970),
+                sql(pendingDeletionUntil?.timeIntervalSince1970),
+                sql(localProvenanceCount),
+                sql(now.timeIntervalSince1970),
+                sql(entryID)
+            ]
+        )
+        for tagID in newTagIDs {
+            _ = try assignLocalTag(entryID: entryID, tagID: tagID)
+        }
+        // Android maybeEnqueueMetadata と同じ条件でメタデータ再取得を促す。
+        if Self.shouldEnqueueMetadataAfterRestore(
+            state: metadataState,
+            requestedAt: metadataRequestedAt,
+            fetchedAt: metadataFetchedAt
+        ) {
+            try markMetadataPending(entryID: entryID, requestedAt: now)
+        }
+    }
+
+    private static func backupInsertBinds(for entry: URLRecord) -> [SQLiteValue] {
+        [
+            sql(entry.originalURL),
+            sql(entry.normalizedURL),
+            sql(entry.displayURL),
+            sql(entry.openURL),
+            sql(entry.normalizedHost),
+            sql(entry.rawSourceHost),
+            sql(entry.serviceType.rawValue),
+            sql(entry.contentContext.rawValue),
+            sql(entry.userTitle),
+            sql(entry.fetchedTitle),
+            sql(entry.fetchedAuthorName),
+            sql(entry.fetchedBody),
+            sql(entry.fetchedBodyKind.map(\.rawValue)),
+            sql(entry.bodySummary),
+            sql(entry.description),
+            sql(entry.memo),
+            sql(entry.thumbnailURL),
+            sql(entry.badgeImageURL),
+            sql(entry.canonicalID),
+            sql(entry.metadataState.rawValue),
+            sql(entry.metadataError.map(\.rawValue)),
+            sql(entry.metadataRequestedAt.map { $0.timeIntervalSince1970 }),
+            sql(entry.metadataFetchedAt.map { $0.timeIntervalSince1970 }),
+            sql(entry.recordState.rawValue),
+            sql(entry.localProvenanceCount),
+            sql(entry.sharedReferenceCount),
+            sql(entry.createdAt.timeIntervalSince1970),
+            sql(entry.updatedAt.timeIntervalSince1970),
+            sql(entry.archivedAt.map { $0.timeIntervalSince1970 }),
+            sql(entry.pendingDeletionUntil.map { $0.timeIntervalSince1970 }),
+        ]
+    }
+
+    /// 自作タグを名前で解決し、なければ作る。iOSは normalized_name UNIQUE があるため
+    /// 正規名キー（lowercase, ≤40字）で重複を束ねる（Androidの再利用と同じ役割）。
+    private func resolveOrCreateBackupLocalTag(
+        _ rawName: String,
+        into cache: inout [String: Int64],
+        now: Date
+    ) throws -> Int64? {
+        let trimmed = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.count <= 40 else { return nil }
+        let joined = trimmed.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+        let name = joined.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, name.count <= 40 else { return nil }
+        let key = name.lowercased()
+        if let cached = cache[key] { return cached }
+        guard let tag = try createLocalTag(name: name) ?? loadLocalTagByNormalizedName(key) else {
+            return nil
+        }
+        cache[key] = tag.id
+        return tag.id
     }
 
     func loadPendingDeleteEntries() throws -> [URLRecord] {

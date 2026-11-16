@@ -506,7 +506,9 @@ enum BuildVariantEntitlementOverrides {
     #endif
 }
 
-enum ContentContext: String, Codable, Sendable {
+// 項目A: バックアップ復元の列挙子デコード（Android `.name` 大文字形⇔iOS rawValue）の
+// ため CaseIterable はBackupArchiveBuilder.decodeEnumValue が要求する。
+enum ContentContext: String, Codable, CaseIterable, Sendable {
     case standard
     case video
     case shorts
@@ -525,20 +527,20 @@ enum ContentContext: String, Codable, Sendable {
     case shortURL
 }
 
-enum RecordState: String, Codable, Sendable {
+enum RecordState: String, Codable, CaseIterable, Sendable {
     case active = "ACTIVE"
     case archived = "ARCHIVED"
     case pendingDelete = "PENDING_DELETE"
 }
 
-enum MetadataState: String, Codable, Sendable {
+enum MetadataState: String, Codable, CaseIterable, Sendable {
     case pending = "PENDING"
     case ready = "READY"
     case failed = "FAILED"
     case unavailable = "UNAVAILABLE"
 }
 
-enum MetadataError: String, Codable, Sendable {
+enum MetadataError: String, Codable, CaseIterable, Sendable {
     case timeout = "TIMEOUT"
     case networkIO = "NETWORK_IO"
     case unsupportedScheme = "UNSUPPORTED_SCHEME"
@@ -555,7 +557,7 @@ enum MetadataError: String, Codable, Sendable {
     case wrongFixture = "WRONG_FIXTURE"
 }
 
-enum MetadataBodyKind: String, Codable, Sendable {
+enum MetadataBodyKind: String, Codable, CaseIterable, Sendable {
     case youtubeDescription = "YOUTUBE_DESCRIPTION"
     case instagramCaption = "INSTAGRAM_CAPTION"
     case xPostText = "X_POST_TEXT"
