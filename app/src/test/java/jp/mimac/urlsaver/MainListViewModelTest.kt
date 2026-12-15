@@ -14,6 +14,7 @@ import jp.mimac.urlsaver.domain.ServiceType
 import jp.mimac.urlsaver.domain.ShareSaveResult
 import jp.mimac.urlsaver.domain.TagWithCount
 import jp.mimac.urlsaver.ui.filterEntriesBySearch
+import jp.mimac.urlsaver.ui.filterHomeEntriesByTag
 import jp.mimac.urlsaver.ui.ListFilterLoadState
 import jp.mimac.urlsaver.ui.MainListViewModel
 import jp.mimac.urlsaver.ui.ManualInputUiState
@@ -424,6 +425,20 @@ class MainListViewModelTest {
             listOf(4L),
             filterEntriesBySearch(entries, "youtube", emptyList(), emptyList()).map { it.id },
         )
+    }
+
+    @Test
+    fun homeSharedTagFilter_intersectsSearchAndClears() {
+        val entries = listOf(
+            entry(id = 1L, serviceType = ServiceType.WEB, collectionId = 1L),
+            entry(id = 2L, serviceType = ServiceType.WEB, collectionId = 1L),
+        )
+        val refs = listOf(LocalTagEntryRef(tagId = 20L, entryId = 2L), LocalTagEntryRef(tagId = 10L, entryId = 1L))
+        val filtered = filterHomeEntriesByTag(entries, refs, 20L)
+        assertEquals(listOf(2L), filtered.map { it.id })
+        assertEquals(emptyList<Long>(), filterEntriesBySearch(filtered, "unknown-query-782", emptyList(), refs, setOf(1L)).map { it.id })
+        assertEquals(entries, filterHomeEntriesByTag(entries, refs, null))
+        assertTrue(filterHomeEntriesByTag(entries, refs, 99L).isEmpty())
     }
 
     @Test

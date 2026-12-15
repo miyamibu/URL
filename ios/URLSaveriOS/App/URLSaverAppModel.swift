@@ -1145,6 +1145,8 @@ final class URLSaverAppModel: ObservableObject {
             authUserID: services.sharedTagCloud.currentSession()?.authUserID
         )
         sharedTags = (try? services.sharedTagCloud.loadVisibleTags()) ?? []
+        sharedTagAssignments = ((try? services.sharedTagCloud.loadVisibleTagsByEntryID(entries: activeEntries)) ?? [:])
+            .mapValues { tags in Set(tags.map(\.remoteTagID)) }
         sharedTagGroups = (try? services.sharedTagCloud.loadVisibleGroups()) ?? []
         refreshChatGptPersonalLinkSettings()
     }

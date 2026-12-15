@@ -45,7 +45,7 @@
 		</dict>
 	</array>
 	<key>CFBundleVersion</key>
-	<string>45</string>
+	<string>46</string>
 	<key>ChatGptPersonalLinkSyncEnabled</key>
 	<string>$(URLSAVER_CHATGPT_PERSONAL_LINK_SYNC_ENABLED)</string>
 	<key>ContactSupportEndpointURL</key>

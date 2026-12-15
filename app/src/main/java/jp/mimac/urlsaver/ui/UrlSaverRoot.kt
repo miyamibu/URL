@@ -879,7 +879,7 @@ private fun MainScreen(
     }
     var selectionModeActive by rememberSaveable { mutableStateOf(false) }
     var batchLocalTagSheetVisible by rememberSaveable { mutableStateOf(false) }
-    var selectedMainLocalTagId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var selectedMainTagId by rememberSaveable { mutableStateOf<Long?>(null) }
     var searchBarVisible by rememberSaveable { mutableStateOf(false) }
     var searchQueryLocal by rememberSaveable { mutableStateOf("") }
     var databaseSearchMatchIds by remember { mutableStateOf<Set<Long>?>(emptySet()) }
@@ -901,40 +901,33 @@ private fun MainScreen(
             }
         }
     }
-    LaunchedEffect(localSaveTags, selectedMainLocalTagId) {
-        val selectedTagId = selectedMainLocalTagId ?: return@LaunchedEffect
-        if (localSaveTags.none { it.id == selectedTagId }) {
-            selectedMainLocalTagId = null
+    val selectedMainLocalTagId = selectedMainTagId?.takeIf { id -> localSaveTags.any { it.id == id } }
+    LaunchedEffect(localSaveTags, visibleSharedTags, selectedMainTagId) {
+        val selectedTagId = selectedMainTagId ?: return@LaunchedEffect
+        if (localSaveTags.none { it.id == selectedTagId } && visibleSharedTags.none { it.id == selectedTagId }) {
+            selectedMainTagId = null
         }
     }
-    val localTagFilteredEntries = remember(uiState.entries, localTagEntryRefs, selectedMainLocalTagId) {
-        val selectedTagId = selectedMainLocalTagId
-        if (selectedTagId == null) {
-            uiState.entries
-        } else {
-            val matchingEntryIds = localTagEntryRefs
-                .filter { it.tagId == selectedTagId }
-                .mapTo(mutableSetOf()) { it.entryId }
-            uiState.entries.filter { it.id in matchingEntryIds }
-        }
+    val tagFilteredEntries = remember(uiState.entries, localTagEntryRefs, selectedMainTagId) {
+        filterHomeEntriesByTag(uiState.entries, localTagEntryRefs, selectedMainTagId)
     }
     val searchFilteredEntries = remember(
-        localTagFilteredEntries,
+        tagFilteredEntries,
         searchQueryLocal,
         sharedTags,
         localTagEntryRefs,
         databaseSearchMatchIds,
     ) {
         filterEntriesBySearch(
-            entries = localTagFilteredEntries,
+            entries = tagFilteredEntries,
             query = searchQueryLocal,
             tags = sharedTags,
             localTagEntryRefs = localTagEntryRefs,
             databaseMatchedEntryIds = databaseSearchMatchIds,
         )
     }
-    val displayedUiState = remember(uiState, searchQueryLocal, selectedMainLocalTagId, searchFilteredEntries) {
-        if (searchQueryLocal.isBlank() && selectedMainLocalTagId == null) {
+    val displayedUiState = remember(uiState, searchQueryLocal, selectedMainTagId, searchFilteredEntries) {
+        if (searchQueryLocal.isBlank() && selectedMainTagId == null) {
             uiState
         } else {
             uiState.copy(entries = searchFilteredEntries, scopeCount = searchFilteredEntries.size)
@@ -1006,8 +999,8 @@ private fun MainScreen(
         }
     }.collectAsStateWithLifecycle(initialValue = emptyList())
 
-    LaunchedEffect(uiState.entries) {
-        val visibleIds = uiState.entries.map { it.id }.toSet()
+    LaunchedEffect(displayedUiState.entries) {
+        val visibleIds = displayedUiState.entries.map { it.id }.toSet()
         selectedEntryIds = selectedEntryIds.intersect(visibleIds)
         if (selectedEntryIds.isEmpty()) {
             selectionModeActive = false
@@ -1075,7 +1068,7 @@ private fun MainScreen(
             when (val created = viewModel.createLocalTag(manualLocalTagDialogState.name)) {
                 is CreateTagResult.Success -> {
                     if (createLocalTagForMainFilter) {
-                        selectedMainLocalTagId = created.tagId
+                        selectedMainTagId = created.tagId
                         viewModel.selectService(ServiceType.ALL)
                     } else {
                         viewModel.selectManualInputTag(created.tagId)
@@ -1091,7 +1084,7 @@ private fun MainScreen(
                     }?.id
                     if (duplicateId != null) {
                         if (createLocalTagForMainFilter) {
-                            selectedMainLocalTagId = duplicateId
+                            selectedMainTagId = duplicateId
                             viewModel.selectService(ServiceType.ALL)
                         } else {
                             viewModel.selectManualInputTag(duplicateId)
@@ -1465,7 +1458,7 @@ private fun MainScreen(
         selectedEntryIds = emptySet()
         selectionModeActive = false
         batchLocalTagSheetVisible = false
-        selectedMainLocalTagId = null
+        selectedMainTagId = null
         searchQueryLocal = ""
         searchBarVisible = false
         mainPane = MainPane.URLS
@@ -2108,6 +2101,13 @@ private fun MainScreen(
                         showSharedTagCloudUi = showSharedTagCloudUi,
                         selectedService = selectedService,
                         selectedLocalTagId = selectedMainLocalTagId,
+                        selectedSharedTagId = selectedMainTagId?.takeIf { id -> visibleSharedTags.any { it.id == id } },
+                        onSelectSharedTag = { id ->
+                            selectedMainTagId = if (selectedMainTagId == id) null else id
+                            viewModel.selectService(ServiceType.ALL)
+                            selectedEntryIds = emptySet()
+                            selectionModeActive = false
+                        },
                         serviceFilterOrder = serviceFilterOrder,
                         topFilterOrderTokens = topFilterOrderTokens,
                         selectionModeActive = selectionModeActive,
@@ -2123,7 +2123,7 @@ private fun MainScreen(
                         mainListState = mainListState,
                         mainGridState = mainGridState,
                         onSelectService = {
-                            selectedMainLocalTagId = null
+                            selectedMainTagId = null
                             viewModel.selectService(it)
                         },
                         onReorderServices = { serviceOrder ->
@@ -2133,7 +2133,7 @@ private fun MainScreen(
                             viewModel.reorderTopFilters(tokens)
                         },
                         onSelectLocalTag = { tagId ->
-                            selectedMainLocalTagId = tagId
+                            selectedMainTagId = tagId
                             if (tagId != null) {
                                 viewModel.selectService(ServiceType.ALL)
                             }
@@ -3563,6 +3563,8 @@ private fun MainListContent(
     showSharedTagCloudUi: Boolean,
     selectedService: ServiceType,
     selectedLocalTagId: Long?,
+    selectedSharedTagId: Long?,
+    onSelectSharedTag: (Long) -> Unit,
     serviceFilterOrder: List<ServiceType>,
     topFilterOrderTokens: List<String>,
     selectionModeActive: Boolean,
@@ -3621,6 +3623,8 @@ private fun MainListContent(
         Box(modifier = Modifier.fillMaxWidth().offset(y = (-8).dp)) {
             TagFilterRow(
                 tags = sharedTags,
+                selectedTagId = selectedSharedTagId,
+                onSelectTag = onSelectSharedTag,
                 onOpenTag = onOpenTagDetail,
                 onCreateTag = onRequestCreateSharedTag,
                 headingColor = MainBottomNavTextColor,
@@ -8911,6 +8915,17 @@ private fun MainBottomNavItem(
             )
         }
     }
+}
+
+internal fun filterHomeEntriesByTag(
+    entries: List<UrlEntryEntity>,
+    refs: List<LocalTagEntryRef>,
+    selectedTagId: Long?,
+): List<UrlEntryEntity> {
+    if (selectedTagId == null) return entries
+    // Both tag scopes use the same local tag IDs and cross references.
+    val ids = refs.asSequence().filter { it.tagId == selectedTagId }.map { it.entryId }.toSet()
+    return entries.filter { it.id in ids }
 }
 
 fun filterEntriesBySearch(
