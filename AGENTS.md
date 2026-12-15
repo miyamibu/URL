@@ -62,7 +62,7 @@ Phase 1a/1b の URL 保存契約をコア不変条件として守りつつ、承
 - When installing on a physical iPhone, use `.agents/skills/iphone-device-install/SKILL.md` first. Prefer the existing signed `Debug-iphoneos/URLSaveriOS.app` + `devicectl device install app` route before trying a fresh Xcode device build.
 
 ## iPhone Real Device Verification
-- When confirming an iPhone screen, operation, scroll behavior, share flow, picker flow, or UI regression, first read `/Users/mimac/.agents/skills/iphone-real-device-verification/SKILL.md`.
+- When confirming an iPhone screen, operation, scroll behavior, share flow, picker flow, or UI regression, follow the physical-device verification requirements in this section.
 - Prefer USB-connected physical iPhone + Appium/WebDriverAgent. If the repository provides a device-control script, use `IOS_CONTROL_BACKEND=appium` before falling back to visual-only methods.
 - iPhone Mirroring is only a fallback or visual aid. Do not use Mirroring-only clicks/screenshots as the primary basis for claiming physical-iPhone operation proof when Appium/WebDriverAgent is available or can reasonably be recovered.
 - Before reporting iPhone proof, confirm and report the active Bundle ID, physical device UDID, backend used, checked screens, performed operations, and captured screenshots/log artifacts.
