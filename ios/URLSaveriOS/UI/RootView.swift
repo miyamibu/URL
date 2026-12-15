@@ -40,6 +40,7 @@ struct RootView: View {
     @State private var selectedMainService: ServiceType = .all
     @State private var selectedArchiveService: ServiceType = .all
     @State private var selectedMainLocalTagID: Int64?
+    @State private var selectedMainSharedTagID: String?
     @State private var selectedArchiveLocalTagID: Int64?
     @AppStorage("entryListDisplayMode") private var displayModeRaw = EntryListDisplayMode.rich.rawValue
     @AppStorage("entryListSortOption") private var sortOptionRaw = EntryListSortOption.addedDate.rawValue
@@ -160,6 +161,7 @@ struct RootView: View {
                 loadState: model.activeEntriesLoadState,
                 selectedService: $selectedMainService,
                 selectedLocalTagID: $selectedMainLocalTagID,
+                selectedSharedFilterID: $selectedMainSharedTagID,
                 displayMode: displayModeBinding,
                 sortOption: sortOptionBinding,
                 isSortAscending: $isSortAscending,
@@ -349,7 +351,9 @@ struct RootView: View {
                 selectedService: selectedMainService,
                 selectedLocalTagID: selectedMainLocalTagID,
                 localTagAssignments: model.localTagAssignments,
-                localTags: model.localTags
+                localTags: model.localTags,
+                selectedSharedTagID: selectedMainSharedTagID,
+                sharedTagAssignments: model.sharedTagAssignments
             )
             let mainFilteredEntries = searchFilteredEntries(
                 mainVisibleEntries,
@@ -415,6 +419,20 @@ struct RootView: View {
                     handleIncomingLocalTagChange(tagID)
                 }
             let filterObservedContent = modelObservedContent
+                .onChange(of: model.sharedTagAssignments) { _, _ in
+                    if selectedMainSharedTagID != nil { handleActiveEntriesChange(mainDisplayedEntries) }
+                }
+                .onChange(of: selectedMainSharedTagID) { _, _ in
+                    handleMainFilterChange()
+                }
+                .onChange(of: model.sharedTags.map(\.remoteTagID)) { _, ids in
+                    if let selectedMainSharedTagID, !ids.contains(selectedMainSharedTagID) {
+                        self.selectedMainSharedTagID = nil
+                    }
+                }
+                .onChange(of: model.sharedTagCloudState.authUserID) { _, _ in
+                    selectedMainSharedTagID = nil
+                }
                 .onChange(of: selectedMainService) { _, _ in
                     handleMainFilterChange()
                 }
@@ -663,6 +681,7 @@ struct RootView: View {
         guard let tagID else { return }
         model.selectedTab = .main
         selectedMainService = .all
+        selectedMainSharedTagID = nil
         selectedMainLocalTagID = tagID
         model.consumeIncomingLocalTagID()
     }
@@ -802,6 +821,7 @@ private struct MainScreen: View {
     let loadState: EntryListLoadState
     @Binding var selectedService: ServiceType
     @Binding var selectedLocalTagID: Int64?
+    @Binding var selectedSharedFilterID: String?
     @Binding var displayMode: EntryListDisplayMode
     @Binding var sortOption: EntryListSortOption
     @Binding var isSortAscending: Bool
@@ -859,6 +879,7 @@ private struct MainScreen: View {
                 onTitleTap: {
                     selectedService = .all
                     selectedLocalTagID = nil
+                    selectedSharedFilterID = nil
                     searchQuery = ""
                     isShowingSearchBar = false
                     isShowingUsageGuide = false
@@ -904,7 +925,8 @@ private struct MainScreen: View {
                 createAction: onCreateLocalTag,
                 localTags: localTags,
                 onRenameLocalTag: onRenameLocalTag,
-                onReorderLocalTags: onReorderLocalTags
+                onReorderLocalTags: onReorderLocalTags,
+                onClearSharedTagSelection: { selectedSharedFilterID = nil }
             )
 
             SharedTagSection(
@@ -912,7 +934,13 @@ private struct MainScreen: View {
                 accountID: sharedTagAccountID,
                 onCreateTag: onCreateSharedTag,
                 onOpenTag: onOpenSharedTag,
-                onRenameTag: onRenameSharedTag
+                onRenameTag: onRenameSharedTag,
+                selectedTagID: selectedSharedFilterID,
+                onSelectTag: { id in
+                    selectedService = .all
+                    selectedLocalTagID = nil
+                    selectedSharedFilterID = selectedSharedFilterID == id ? nil : id
+                }
             )
             .padding(.bottom, 6)
 

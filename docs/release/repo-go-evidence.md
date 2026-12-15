@@ -1,6 +1,10 @@
 # REPO_GO Evidence
 
-## 2026-12-15 • 1.0.29 submission candidate, Android 46 / iOS 45
+## 2026-12-15 • 1.0.29 shared tag restoration, Android 47 / iOS 46
+
+The home row filters active entries in place when a shared tag is tapped. Tapping the selected tag again clears the filter. The previous Android 46 and iOS 45 builds are superseded and must not be selected for review.
+
+## 2026-12-15 • 1.0.29 earlier candidate, Android 46 / iOS 45
 
 Google Play already distributes 1.0.28 (45). App Store Connect rejected reuse of build 44. Only version metadata changes from the tested code below. Use the cloud-enabled archive configuration for distribution and verify the application, widget, and share extension versions together. Store approval and physical-device QA remain pending.
 
@@ -177,8 +181,8 @@ Still open at the time of the 2026-08-22 freeze (external, owner-gated): product
 
 ## Current source snapshot (manifest-backed)
 
-- Android: `jp.miyamibu.urlalbum`, `versionName=1.0.29`, `versionCode=46`
-- iOS: `com.mibu.codebridge.ios`, `shortVersion=1.0.29`, `build=45`; share extension `com.mibu.codebridge.ios.share`
+- Android: `jp.miyamibu.urlalbum`, `versionName=1.0.29`, `versionCode=47`
+- iOS: `com.mibu.codebridge.ios`, `shortVersion=1.0.29`, `build=46`; share extension `com.mibu.codebridge.ios.share`
 - Supabase migration head: `20261115120000_list_shared_tag_group_invites.sql`
 - Machine-readable source: `docs/release/release-manifest.json`
 

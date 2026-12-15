@@ -202,6 +202,18 @@ final class ServiceFilterTests: XCTestCase {
         ), DetailBodyProjection(summary: "短い", body: "短い言葉から始まる別の本文です。"))
     }
 
+    func testSharedTagFilterUsesMembershipAndClears() {
+        let entries = [makeRecord(id: 1, serviceType: .web, host: "first.example"),
+                       makeRecord(id: 2, serviceType: .web, host: "second.example")]
+        let assignments: [Int64: Set<String>] = [1: ["other"], 2: ["shared"]]
+        let filtered = filteredEntries(entries, selectedService: .all, selectedSharedTagID: "shared",
+                                       sharedTagAssignments: assignments)
+        XCTAssertEqual(filtered.map(\.id), [2])
+        XCTAssertTrue(filteredEntries(entries, selectedService: .all, selectedSharedTagID: "missing",
+                                      sharedTagAssignments: assignments).isEmpty)
+        XCTAssertEqual(filteredEntries(entries, selectedService: .all, sharedTagAssignments: assignments).map(\.id), [1, 2])
+    }
+
     func testFilteredEntriesIncludesTikTokWhenTikTokSelected() {
         let tiktok = makeRecord(id: 1, serviceType: .tiktok, host: "www.tiktok.com")
         let web = makeRecord(id: 2, serviceType: .web, host: "example.com")
