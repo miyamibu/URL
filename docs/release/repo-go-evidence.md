@@ -1,5 +1,15 @@
 # REPO_GO Evidence
 
+## 2026-12-15 • 1.0.28 candidate, Android 45 / iOS 44
+
+Source 70a0b07e and merge 12fe7399 have identical trees. The missing root views were reconstructed from the November baseline and reconciled with the surviving tag and provider changes. Exact parity with uncommitted root views before their loss is unverified.
+
+- Android unit tests passed (656), lintDebug, assembleDebug and bundleRelease succeeded. The unsigned AAB passed the R8 mapping and native library check. SHA-256 `0fbab49e42896675ccdd0b9ebb4f9e8d0e7577e5c4da8036a312fde07ad6cdc8`.
+- iOS simulator suite reported 365 tests with three skips and no failures. Release archive and local App Store Connect distribution export succeeded. The app, widget and share extension report 1.0.28 (44). IPA SHA-256 `72281215c7a9bdbe469ba6effb2cf746ba2fee56860ce1ce04cb9f33f058a278`.
+- Android API 36 emulator and iOS 26.5 simulator opened the illustrated help page through the home menu and returned to the five-action home bar. The Android first-run guide was dismissed separately.
+- Five Python checks for the cached media range handler and release manifest passed. Internal readiness, release hygiene, MCP contract and mobile UI contract passed.
+- Store release pending. Android upload signing, Play internal testing, TestFlight, physical-device QA, staging and production approvals remain unverified for this candidate. No store submission or launch is claimed.
+
 ## 2026-10-15 final glyph source freeze: Android1.0.27 (43) / iOS1.0.27 (42)
 
 Final status: REPO_GO for the authorized final source candidate. This is the source-freeze snapshot before Android43 review submission. The actual final Git/CI/Store/device states are retained in `artifacts/store-submission-logs/2026-10-15-1.0.27-final-receipt.json`. iOS42 is already submitted under `05e14fb3-8425-443f-8627-ed400505bcf8`; Android42 submission26 is a historical first candidate and the final target is43.
