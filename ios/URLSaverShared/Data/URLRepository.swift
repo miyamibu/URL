@@ -325,10 +325,14 @@ final class URLRepository: @unchecked Sendable {
     }
 
     func assignLocalTag(entryID: Int64, tagID: Int64) throws -> Bool {
-        guard try loadEntry(id: entryID) != nil,
-              try loadLocalTag(id: tagID) != nil else {
-            return false
-        }
+        let parentsExist = try database.fetchOne(
+            sql: """
+            SELECT 1 FROM url_entries, local_tags
+            WHERE url_entries.id = ? AND local_tags.id = ?;
+            """,
+            binds: [sql(entryID), sql(tagID)]
+        ) { _ in true } ?? false
+        guard parentsExist else { return false }
         let now = Date().timeIntervalSince1970
         try execute(
             """

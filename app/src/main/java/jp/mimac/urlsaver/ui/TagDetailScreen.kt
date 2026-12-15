@@ -43,6 +43,9 @@ import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.IosShare
 import androidx.compose.material.icons.outlined.LinkOff
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.PersonAddAlt
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Settings
@@ -108,6 +111,8 @@ import jp.mimac.urlsaver.domain.SharedTagSyncStatus
 import jp.mimac.urlsaver.domain.SharedTagOwnershipTransferResult
 import jp.mimac.urlsaver.domain.SharedTagScope
 import jp.mimac.urlsaver.ui.components.EntryCard
+import jp.mimac.urlsaver.ui.components.EntryThumbnailTile
+import jp.mimac.urlsaver.domain.HomeEntryLayout
 import jp.mimac.urlsaver.ui.components.OrbitActionButton
 import jp.mimac.urlsaver.ui.components.OrbitActionStyle
 import jp.mimac.urlsaver.ui.theme.OrbitTokens
@@ -130,6 +135,8 @@ fun TagDetailScreen(
     val availableEntriesToAdd by viewModel.availableEntriesToAdd.collectAsStateWithLifecycle()
     val cloudState by viewModel.cloudState.collectAsStateWithLifecycle()
     val entryCardDisplayMode by viewModel.entryCardDisplayMode.collectAsStateWithLifecycle()
+    val homeDisplayPreferences by viewModel.homeDisplayPreferences.collectAsStateWithLifecycle()
+    val listSortOrder by viewModel.listSortOrder.collectAsStateWithLifecycle()
     val isSyncing by viewModel.isSyncing.collectAsStateWithLifecycle()
     val syncNotice by viewModel.syncNotice.collectAsStateWithLifecycle()
     val syncNoticeIsError by viewModel.syncNoticeIsError.collectAsStateWithLifecycle()
@@ -141,6 +148,9 @@ fun TagDetailScreen(
     var showLeaveDialog by remember { mutableStateOf(false) }
     var showShareOptionsDialog by remember { mutableStateOf(false) }
     var showManageMenu by remember { mutableStateOf(false) }
+    var showSyncDialog by remember { mutableStateOf(false) }
+    var entryMenuTargetId by remember { mutableStateOf<Long?>(null) }
+    var membersExpanded by remember { mutableStateOf(false) }
     var showLocalTagShareDialog by remember { mutableStateOf(false) }
     var pendingOwnershipTransferMember by remember { mutableStateOf<SharedTagMemberRecord?>(null) }
     var shareError by remember { mutableStateOf<String?>(null) }
@@ -231,6 +241,11 @@ fun TagDetailScreen(
     val canLeaveSharedTag = currentTag.scope == SharedTagScope.SYNCED &&
         currentTag.currentUserRole != null &&
         currentTag.currentUserRole != SharedTagMemberRole.OWNER
+    val displayEntries = if (isLocalTag) {
+        visibleEntries
+    } else {
+        sortListEntries(visibleEntries, listSortOrder)
+    }
 
     fun launchShare(text: String, chooserTitle: String) {
         val shareIntent = Intent(Intent.ACTION_SEND).apply {
@@ -299,7 +314,7 @@ fun TagDetailScreen(
             TopAppBar(
                 title = {
                     if (!isLocalTag) {
-                        Text("共有タグ", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(currentTag.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -353,12 +368,16 @@ fun TagDetailScreen(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            SharedTagStateBadge(
-                                syncStatus = currentTag.syncStatus,
-                                isSyncing = isSyncing,
-                                syncNotice = syncNotice,
-                                syncNoticeIsError = syncNoticeIsError,
-                            )
+                            Box(
+                                modifier = Modifier.clickable { showSyncDialog = true },
+                            ) {
+                                SharedTagStateBadge(
+                                    syncStatus = currentTag.syncStatus,
+                                    isSyncing = isSyncing,
+                                    syncNotice = syncNotice,
+                                    syncNoticeIsError = syncNoticeIsError,
+                                )
+                            }
                             Surface(
                                 shape = RoundedCornerShape(50),
                                 color = MaterialTheme.colorScheme.primaryContainer,
@@ -371,6 +390,48 @@ fun TagDetailScreen(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
+                            }
+                            if (canDeleteTag || canLeaveSharedTag) {
+                                Box {
+                                    IconButton(onClick = { showManageMenu = true }) {
+                                        Icon(
+                                            Icons.Outlined.MoreVert,
+                                            contentDescription = "共有タグの管理",
+                                        )
+                                    }
+                                    DropdownMenu(
+                                        expanded = showManageMenu,
+                                        onDismissRequest = { showManageMenu = false },
+                                    ) {
+                                        if (canLeaveSharedTag) {
+                                            DropdownMenuItem(
+                                                text = { Text("共有タグから抜ける") },
+                                                leadingIcon = {
+                                                    Icon(
+                                                        Icons.AutoMirrored.Outlined.ExitToApp,
+                                                        contentDescription = null,
+                                                    )
+                                                },
+                                                onClick = {
+                                                    showManageMenu = false
+                                                    showLeaveDialog = true
+                                                },
+                                            )
+                                        }
+                                        if (canDeleteTag) {
+                                            DropdownMenuItem(
+                                                text = { Text("共有タグを削除") },
+                                                leadingIcon = {
+                                                    Icon(Icons.Outlined.Delete, contentDescription = null)
+                                                },
+                                                onClick = {
+                                                    showManageMenu = false
+                                                    showDeleteDialog = true
+                                                },
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -414,33 +475,6 @@ fun TagDetailScreen(
                             )
                         }
                     }
-                if (!isLocalTag) {
-                    item {
-                        SharedTagActionStrip(
-                            displayMode = entryCardDisplayMode,
-                            isSyncing = isSyncing,
-                            canEditEntries = canEditEntries,
-                            canInvite = canShareTag,
-                            canDelete = canDeleteTag,
-                            canLeave = canLeaveSharedTag,
-                            manageMenuExpanded = showManageMenu,
-                            onDisplayMode = { viewModel.toggleEntryCardDisplayMode() },
-                            onRefresh = { viewModel.syncSharedTagNow() },
-                            onAddLink = { showAddEntrySheet = true },
-                            onInvite = { showShareOptionsDialog = true },
-                            onManage = { showManageMenu = true },
-                            onDismissManageMenu = { showManageMenu = false },
-                            onDelete = {
-                                showManageMenu = false
-                                showDeleteDialog = true
-                            },
-                            onLeave = {
-                                showManageMenu = false
-                                showLeaveDialog = true
-                            },
-                        )
-                    }
-                }
                 if (currentTag.scope == SharedTagScope.SYNCED && cloudState.isConfigured && !cloudState.isSignedIn) {
                     item {
                         CloudSignInBanner(onOpenCloudAuth = onOpenCloudAuth)
@@ -466,6 +500,10 @@ fun TagDetailScreen(
                                 ownershipTransferError = null
                                 pendingOwnershipTransferMember = member
                             },
+                            expanded = membersExpanded,
+                            onToggleExpanded = { membersExpanded = !membersExpanded },
+                            canInvite = canShareTag,
+                            onInvite = { showShareOptionsDialog = true },
                         )
                         ownershipTransferError?.let { message ->
                             Text(
@@ -495,9 +533,28 @@ fun TagDetailScreen(
                 }
                 item {
                     SharedTagEntryCountRow(
-                        count = visibleEntries.size,
+                        count = displayEntries.size,
                         showSavedLinksLabel = !isLocalTag,
+                        onAddLink = if (!isLocalTag && canEditEntries) {
+                            { showAddEntrySheet = true }
+                        } else {
+                            null
+                        },
                     )
+                }
+                if (!isLocalTag) {
+                    item {
+                        HomeListControls(
+                            order = listSortOrder,
+                            mode = entryCardDisplayMode,
+                            homeDisplayPreferences = homeDisplayPreferences,
+                            onSort = { viewModel.setListSortKey(it) },
+                            onDirection = { viewModel.toggleListSortDirection() },
+                            onImages = { viewModel.toggleEntryCardDisplayMode() },
+                            onLayout = { viewModel.toggleHomeLayout() },
+                            onGridInfo = { viewModel.toggleHomeGridInfo() },
+                        )
+                    }
                 }
                 if (isLocalTag) {
                     item {
@@ -519,6 +576,69 @@ fun TagDetailScreen(
                         TagEmptyPlaceholder(
                             isLocalTag = isLocalTag,
                             canAddLink = canEditEntries,
+                        )
+                    }
+                } else if (!isLocalTag && homeDisplayPreferences.layout == HomeEntryLayout.THUMBNAILS) {
+                    items(displayEntries.chunked(2), key = { row -> row.first().id }) { rowEntries ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            rowEntries.forEach { entry ->
+                                Box(modifier = Modifier.weight(1f)) {
+                                    EntryThumbnailTile(
+                                        entry = entry,
+                                        showsInfo = homeDisplayPreferences.gridShowsInfo,
+                                        isSelected = false,
+                                        localTagNames = emptyList(),
+                                        localTagColorChoices = emptyMap(),
+                                        onClick = { onOpenDetail(entry.id) },
+                                        onLongClick = {
+                                            if (canEditEntries) {
+                                                entryMenuTargetId = entry.id
+                                            }
+                                        },
+                                    )
+                                    if (canEditEntries) {
+                                        DropdownMenu(
+                                            expanded = entryMenuTargetId == entry.id,
+                                            onDismissRequest = { entryMenuTargetId = null },
+                                        ) {
+                                            DropdownMenuItem(
+                                                text = { Text("このタグから外す") },
+                                                leadingIcon = {
+                                                    Icon(Icons.Outlined.LinkOff, contentDescription = null)
+                                                },
+                                                onClick = {
+                                                    entryMenuTargetId = null
+                                                    scheduleEntryRemoval(entry.id)
+                                                },
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            if (rowEntries.size == 1) {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
+                    }
+                } else if (!isLocalTag) {
+                    items(displayEntries, key = { it.id }) { entry ->
+                        TagEntryCard(
+                            entry = entry,
+                            displayMode = entryCardDisplayMode,
+                            canRemove = canEditEntries,
+                            menuExpanded = entryMenuTargetId == entry.id,
+                            onClick = { onOpenDetail(entry.id) },
+                            onLongClick = { entryMenuTargetId = entry.id },
+                            onDismissMenu = { entryMenuTargetId = null },
+                            onRemove = {
+                                entryMenuTargetId = null
+                                scheduleEntryRemoval(entry.id)
+                            },
                         )
                     }
                 } else {
@@ -554,6 +674,38 @@ fun TagDetailScreen(
                 }
             }
         }
+    }
+
+    if (showSyncDialog) {
+        AlertDialog(
+            onDismissRequest = { showSyncDialog = false },
+            title = { Text("同期") },
+            text = {
+                Text(
+                    text = when {
+                        isSyncing -> "同期中です"
+                        syncNoticeIsError -> syncNotice ?: "同期に失敗しました"
+                        else -> "最新の状態に同期されています"
+                    },
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showSyncDialog = false
+                        viewModel.syncSharedTagNow()
+                    },
+                    enabled = !isSyncing,
+                ) {
+                    Text("今すぐ同期")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSyncDialog = false }) {
+                    Text("閉じる")
+                }
+            },
+        )
     }
 
     if (showShareOptionsDialog) {
@@ -1053,180 +1205,6 @@ private fun SharedTagStateBadge(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun SharedTagActionStrip(
-    displayMode: EntryCardDisplayMode,
-    isSyncing: Boolean,
-    canEditEntries: Boolean,
-    canInvite: Boolean,
-    canDelete: Boolean,
-    canLeave: Boolean,
-    manageMenuExpanded: Boolean,
-    onDisplayMode: () -> Unit,
-    onRefresh: () -> Unit,
-    onAddLink: () -> Unit,
-    onInvite: () -> Unit,
-    onManage: () -> Unit,
-    onDismissManageMenu: () -> Unit,
-    onDelete: () -> Unit,
-    onLeave: () -> Unit,
-) {
-    val actionCount = 2 + (if (canEditEntries) 1 else 0) + (if (canInvite) 1 else 0) + (if (canDelete || canLeave) 1 else 0)
-    BoxWithConstraints(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 8.dp),
-    ) {
-        val narrowLayout = maxWidth < 360.dp || LocalDensity.current.fontScale >= 1.3f
-        val maxActionsPerRow = if (narrowLayout) {
-            if (actionCount == 4) 2 else minOf(3, actionCount)
-        } else {
-            actionCount
-        }
-        FlowRow(
-            modifier = Modifier.fillMaxWidth(),
-            maxItemsInEachRow = maxActionsPerRow,
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            SharedTagActionButton(
-                modifier = Modifier.weight(1f),
-                icon = if (displayMode == EntryCardDisplayMode.RICH) {
-                    Icons.AutoMirrored.Outlined.ViewList
-                } else {
-                    Icons.Outlined.ViewAgenda
-                },
-                label = "表示",
-                accessibilityLabel = if (displayMode == EntryCardDisplayMode.RICH) {
-                    "画像なし表示へ切り替える"
-                } else {
-                    "画像つき表示へ切り替える"
-                },
-                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
-                onClick = onDisplayMode,
-            )
-            SharedTagActionButton(
-                modifier = Modifier.weight(1f),
-                icon = Icons.Outlined.Refresh,
-                label = "更新",
-                accessibilityLabel = "共有タグを更新",
-                enabled = !isSyncing,
-                containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
-                showProgress = isSyncing,
-                onClick = onRefresh,
-            )
-            if (canEditEntries) {
-                SharedTagActionButton(
-                    modifier = Modifier.weight(1f),
-                    icon = Icons.Outlined.AddLink,
-                    label = "リンク追加",
-                    accessibilityLabel = "保存済みリンクをこの共有タグに追加",
-                    containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                    iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
-                    onClick = onAddLink,
-                )
-            }
-            if (canInvite) {
-                SharedTagActionButton(
-                    modifier = Modifier.weight(1f),
-                    icon = Icons.Outlined.PersonAddAlt,
-                    label = "招待",
-                    accessibilityLabel = "招待リンクを共有",
-                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                    iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
-                    onClick = onInvite,
-                )
-            }
-            if (canDelete || canLeave) {
-                Box(modifier = Modifier.weight(1f)) {
-                    SharedTagActionButton(
-                        modifier = Modifier.fillMaxWidth(),
-                        icon = Icons.Outlined.Settings,
-                        label = "管理",
-                        accessibilityLabel = "共有タグの管理",
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                        iconTint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        onClick = onManage,
-                    )
-                    DropdownMenu(
-                        expanded = manageMenuExpanded,
-                        onDismissRequest = onDismissManageMenu,
-                    ) {
-                        if (canLeave) {
-                            DropdownMenuItem(
-                                text = { Text("共有タグから抜ける") },
-                                leadingIcon = {
-                                    Icon(Icons.AutoMirrored.Outlined.ExitToApp, contentDescription = null)
-                                },
-                                onClick = onLeave,
-                            )
-                        }
-                        if (canDelete) {
-                            DropdownMenuItem(
-                                text = { Text("共有タグを削除") },
-                                leadingIcon = { Icon(Icons.Outlined.Delete, contentDescription = null) },
-                                onClick = onDelete,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SharedTagActionButton(
-    modifier: Modifier,
-    icon: ImageVector,
-    label: String,
-    accessibilityLabel: String,
-    containerColor: Color,
-    iconTint: Color,
-    enabled: Boolean = true,
-    showProgress: Boolean = false,
-    onClick: () -> Unit,
-) {
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .semantics(mergeDescendants = true) {
-                contentDescription = accessibilityLabel
-            }
-            .heightIn(min = 76.dp)
-            .padding(vertical = 4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Box(
-            modifier = Modifier
-                .size(42.dp)
-                .clip(CircleShape)
-                .background(containerColor),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (showProgress) {
-                CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
-            } else {
-                Icon(imageVector = icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(22.dp))
-            }
-        }
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.fillMaxWidth(),
-        )
-    }
-}
-
 @Composable
 private fun SharedTagInlineTitle(
     title: String,
@@ -1299,6 +1277,7 @@ private fun SharedTagTitleSyncStatus(
 private fun SharedTagEntryCountRow(
     count: Int,
     showSavedLinksLabel: Boolean = false,
+    onAddLink: (() -> Unit)? = null,
 ) {
     Row(
         modifier = Modifier
@@ -1313,12 +1292,21 @@ private fun SharedTagEntryCountRow(
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
             )
-            Text(
-                text = "${count}件",
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "${count}件",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (onAddLink != null) {
+                    TextButton(onClick = onAddLink) {
+                        Icon(Icons.Outlined.Add, contentDescription = null)
+                        Spacer(Modifier.width(4.dp))
+                        Text("リンク追加")
+                    }
+                }
+            }
         } else {
             Text(
                 text = "${count}件",
@@ -1441,6 +1429,43 @@ private fun AddEntryCandidateCard(
 }
 
 @Composable
+private fun TagEntryCard(
+    entry: jp.mimac.urlsaver.data.UrlEntryEntity,
+    displayMode: EntryCardDisplayMode,
+    canRemove: Boolean,
+    menuExpanded: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    onDismissMenu: () -> Unit,
+    onRemove: () -> Unit,
+) {
+    Box {
+        EntryCard(
+            entry = entry,
+            timestampMillis = entry.createdAt,
+            displayMode = displayMode,
+            showDisplayUrl = false,
+            onClick = onClick,
+            onLongClick = if (canRemove) onLongClick else null,
+        )
+        if (canRemove) {
+            DropdownMenu(
+                expanded = menuExpanded,
+                onDismissRequest = onDismissMenu,
+            ) {
+                DropdownMenuItem(
+                    text = { Text("このタグから外す") },
+                    leadingIcon = {
+                        Icon(Icons.Outlined.LinkOff, contentDescription = null)
+                    },
+                    onClick = onRemove,
+                )
+            }
+        }
+    }
+}
+
+@Composable
 @OptIn(ExperimentalMaterial3Api::class)
 private fun SwipeableTagEntry(
     entry: jp.mimac.urlsaver.data.UrlEntryEntity,
@@ -1542,6 +1567,10 @@ private fun SharedTagMembersPanel(
     members: List<SharedTagMemberRecord>,
     canTransferOwnership: Boolean,
     onTransferOwnership: (SharedTagMemberRecord) -> Unit,
+    expanded: Boolean,
+    onToggleExpanded: () -> Unit,
+    canInvite: Boolean,
+    onInvite: () -> Unit,
 ) {
     var selectedMember by remember { mutableStateOf<SharedTagMemberRecord?>(null) }
 
@@ -1551,29 +1580,81 @@ private fun SharedTagMembersPanel(
             .padding(horizontal = 16.dp, vertical = 4.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Text(
-            text = "参加者 ${members.size}名",
-            style = MaterialTheme.typography.titleSmall,
-        )
-        if (members.isEmpty()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onToggleExpanded)
+                .padding(vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                members.take(3).forEach { member ->
+                    Box(
+                        modifier = Modifier
+                            .size(26.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (member.isCurrentUser) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant
+                                },
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = memberAvatarText(member),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = if (member.isCurrentUser) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        )
+                    }
+                }
+            }
             Text(
-                text = "同期が完了すると参加者が表示されます。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                text = "参加者 ${members.size}名",
+                style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.weight(1f),
             )
-        } else {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                verticalAlignment = Alignment.Top,
-            ) {
-                members.forEach { member ->
-                    SharedTagMemberAvatarItem(
-                        member = member,
-                        onClick = { selectedMember = member },
-                    )
+            Icon(
+                imageVector = if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                contentDescription = if (expanded) "参加者を閉じる" else "参加者を開く",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (expanded) {
+            if (members.isEmpty()) {
+                Text(
+                    text = "同期が完了すると参加者が表示されます。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    members.forEach { member ->
+                        SharedTagMemberAvatarItem(
+                            member = member,
+                            onClick = { selectedMember = member },
+                        )
+                    }
+                }
+            }
+            if (canInvite) {
+                TextButton(onClick = onInvite) {
+                    Icon(Icons.Outlined.PersonAddAlt, contentDescription = null)
+                    Spacer(Modifier.width(6.dp))
+                    Text("参加者を招待")
                 }
             }
         }

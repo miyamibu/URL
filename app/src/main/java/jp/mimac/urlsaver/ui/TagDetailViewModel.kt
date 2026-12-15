@@ -74,6 +74,34 @@ class TagDetailViewModel(
     val entryCardDisplayMode: StateFlow<EntryCardDisplayMode> = displayModeStore.observeDisplayMode()
         .stateIn(viewModelScope, SharingStarted.Eagerly, EntryCardDisplayMode.RICH)
 
+    val homeDisplayPreferences = displayModeStore.observeHomeDisplayPreferences()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, jp.mimac.urlsaver.domain.HomeEntryDisplayPreferences())
+
+    val listSortOrder = displayModeStore.observeSortOrder()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, jp.mimac.urlsaver.domain.EntryListSortOrder())
+
+    fun toggleHomeLayout() {
+        viewModelScope.launch {
+            val current = homeDisplayPreferences.value
+            displayModeStore.setHomeDisplayPreferences(current.copy(layout = current.layout.toggled()))
+        }
+    }
+
+    fun toggleHomeGridInfo() {
+        viewModelScope.launch {
+            val current = homeDisplayPreferences.value
+            displayModeStore.setHomeDisplayPreferences(current.copy(gridShowsInfo = !current.gridShowsInfo))
+        }
+    }
+
+    fun setListSortKey(key: jp.mimac.urlsaver.domain.EntryListSortKey) {
+        viewModelScope.launch { displayModeStore.setSortOrder(listSortOrder.value.copy(key = key)) }
+    }
+
+    fun toggleListSortDirection() {
+        viewModelScope.launch { displayModeStore.setSortOrder(listSortOrder.value.copy(ascending = !listSortOrder.value.ascending)) }
+    }
+
     fun buildLocalShareLink(): String {
         return "urlsaver://tag/$tagId"
     }

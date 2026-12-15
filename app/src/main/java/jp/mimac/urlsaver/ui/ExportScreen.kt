@@ -1372,6 +1372,7 @@ enum class AiHandoffProvider(
     GEMINI("Gemini", "https://gemini.google.com/", false),
     CLAUDE("Claude", "https://claude.ai/new", true),
     DEEP_SEEK("DeepSeek", "https://chat.deepseek.com/", false),
+    MUSE("Muse", "https://muse.ai/", true),
 }
 
 private val servicePresetOrder = listOf(

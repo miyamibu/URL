@@ -161,8 +161,8 @@ Still open at the time of the 2026-08-22 freeze (external, owner-gated): product
 
 ## Current source snapshot (manifest-backed)
 
-- Android: `jp.miyamibu.urlalbum`, `versionName=1.0.27`, `versionCode=44`
-- iOS: `com.mibu.codebridge.ios`, `shortVersion=1.0.27`, `build=43`; share extension `com.mibu.codebridge.ios.share`
+- Android: `jp.miyamibu.urlalbum`, `versionName=1.0.28`, `versionCode=45`
+- iOS: `com.mibu.codebridge.ios`, `shortVersion=1.0.28`, `build=44`; share extension `com.mibu.codebridge.ios.share`
 - Supabase migration head: `20261115120000_list_shared_tag_group_invites.sql`
 - Machine-readable source: `docs/release/release-manifest.json`
 

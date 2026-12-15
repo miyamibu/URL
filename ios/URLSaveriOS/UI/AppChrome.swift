@@ -133,61 +133,8 @@ enum EntryListSortOption: String, CaseIterable, Identifiable {
     }
 }
 
-/// 項目6: ホームの静的スマートフィルタ。未選択 = nil。ドメイン選択とは排他。
-enum HomeSmartFilterKind: String, CaseIterable, Identifiable {
-    case untagged
-    case recent7Days
-    case withMemo
-
-    var id: String { rawValue }
-
-    var label: String {
-        switch self {
-        case .untagged: return "タグなし"
-        case .recent7Days: return "最近7日"
-        case .withMemo: return "メモあり"
-        }
-    }
-}
-
-/// 項目6: 静的スマートフィルタ（タグなし / 最近7日 / メモあり / ドメイン別）。
-/// どちらのフィルタも未選択ならそのまま返す。静的とドメインは排他。
-func smartFilteredEntries(
-    _ entries: [URLRecord],
-    localTagAssignments: [Int64: Set<Int64>],
-    smartFilter: HomeSmartFilterKind?,
-    domainFilter: String?
-) -> [URLRecord] {
-    guard smartFilter != nil || domainFilter != nil else { return entries }
-    let sevenDaysAgo = Date().addingTimeInterval(-7 * 24 * 60 * 60)
-    return entries.filter { entry in
-        let staticMatches: Bool
-        switch smartFilter {
-        case .untagged:
-            staticMatches = (localTagAssignments[entry.id] ?? []).isEmpty
-        case .recent7Days:
-            staticMatches = entry.createdAt >= sevenDaysAgo
-        case .withMemo:
-            staticMatches = !entry.memo.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        case nil:
-            staticMatches = true
-        }
-        let domainMatches = domainFilter.map { entry.normalizedHost == $0 } ?? true
-        return staticMatches && domainMatches
-    }
-}
-
-/// 項目6: ドメイン別フィルタの候補（上位30、昇順）。
-func availableHomeDomains(from entries: [URLRecord]) -> [String] {
-    let uniqueHosts = entries
-        .map(\.normalizedHost)
-        .filter { !$0.isEmpty }
-        .uniqued(String.self)
-    return Array(uniqueHosts.sorted().prefix(30))
-}
-
 extension Sequence {
-    /// 重複を除去（順序維持）。availableHomeDomains 用の軽量ヘルパー。
+    /// 重複を除去（順序維持）する軽量ヘルパー。
     func uniqued<T: Hashable>(_: T.Type) -> [T] where Element == T {
         var seen = Set<T>()
         return filter { seen.insert($0).inserted }
@@ -730,7 +677,7 @@ private struct EntryLocalTagFlow: View {
     let tints: [String: TagTint]
 
     var body: some View {
-        EntryLocalTagFlowLayout(horizontalSpacing: 6, verticalSpacing: 6) {
+        TagFlowLayout(horizontalSpacing: 6, verticalSpacing: 6) {
             ForEach(tagNames, id: \.self) { tagName in
                 let tint = tints[tagName] ?? .standard
                 Text(tagName)
@@ -751,7 +698,7 @@ private struct EntryLocalTagFlow: View {
     }
 }
 
-private struct EntryLocalTagFlowLayout: Layout {
+struct TagFlowLayout: Layout {
     var horizontalSpacing: CGFloat
     var verticalSpacing: CGFloat
 
@@ -1722,6 +1669,7 @@ struct ServiceFilterRow: View {
     let onSelectLocalTag: (Int64?) -> Void
     let onRenameLocalTag: (LocalTagSummary) -> Void
     let onReorderLocalTags: ([Int64]) -> Void
+    let onClearSharedTagSelection: (() -> Void)?
 
     init(
         selectedService: Binding<ServiceType>,
@@ -1731,7 +1679,8 @@ struct ServiceFilterRow: View {
         localTags: [LocalTagSummary] = [],
         onSelectLocalTag: @escaping (Int64?) -> Void = { _ in },
         onRenameLocalTag: @escaping (LocalTagSummary) -> Void = { _ in },
-        onReorderLocalTags: @escaping ([Int64]) -> Void = { _ in }
+        onReorderLocalTags: @escaping ([Int64]) -> Void = { _ in },
+        onClearSharedTagSelection: (() -> Void)? = nil
     ) {
         _selectedService = selectedService
         _selectedLocalTagID = selectedLocalTagID
@@ -1741,6 +1690,7 @@ struct ServiceFilterRow: View {
         self.onSelectLocalTag = onSelectLocalTag
         self.onRenameLocalTag = onRenameLocalTag
         self.onReorderLocalTags = onReorderLocalTags
+        self.onClearSharedTagSelection = onClearSharedTagSelection
     }
 
     var body: some View {
@@ -1840,10 +1790,12 @@ struct ServiceFilterRow: View {
             selectedService = .all
             selectedLocalTagID = id
             onSelectLocalTag(id)
+            onClearSharedTagSelection?()
         case .service(let service):
             selectedLocalTagID = nil
             onSelectLocalTag(nil)
             selectedService = service
+            onClearSharedTagSelection?()
         }
     }
 
@@ -1976,6 +1928,8 @@ struct SharedTagSection: View {
     let onCreateTag: (() -> Void)?
     let onOpenTag: ((String) -> Void)?
     let onRenameTag: ((String, String) async -> Bool)?
+    var selectedTagID: String? = nil
+    var onSelectTag: ((String) -> Void)? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4.5) {
@@ -1998,16 +1952,27 @@ struct SharedTagSection: View {
                         let canRename = canRenameSharedTag(currentUserRole: tag.currentUserRole)
                         FilterChipButton(
                             label: tag.name,
-                            selected: false,
+                            selected: tag.remoteTagID == selectedTagID,
                             tint: tints.tint(for: TagTintPreferences.sharedKey(accountID: accountID, remoteID: tag.remoteTagID))
                         )
                         .highPriorityGesture(TapGesture(count: 2).exclusively(before: TapGesture(count: 1)).onEnded { gesture in
                             switch gesture {
                             case .first: editingTag = tag
-                            case .second: onOpenTag?(tag.remoteTagID)
+                            case .second:
+                                if let onSelectTag {
+                                    onSelectTag(tag.remoteTagID)
+                                } else {
+                                    onOpenTag?(tag.remoteTagID)
+                                }
                             }
                         })
-                        .accessibilityAction { onOpenTag?(tag.remoteTagID) }
+                        .accessibilityAction {
+                            if let onSelectTag {
+                                onSelectTag(tag.remoteTagID)
+                            } else {
+                                onOpenTag?(tag.remoteTagID)
+                            }
+                        }
                         .accessibilityAction(named: Text(canRename ? "共有タグ名と色を編集" : "共有タグの色を変更")) { editingTag = tag }
                     }
                 }
@@ -2193,106 +2158,6 @@ struct MainEntryListControlRow: View {
     }
 }
 
-/// 項目6: ホームの静的スマートフィルタ行。MainEntryListControlRow の直下に置き、
-/// 同じカプセルのデザイン言語（Capsule / 高さ34 / outline 0.5 / selectedSurface）に合わせる。
-struct HomeSmartFilterRow: View {
-    let smartFilter: HomeSmartFilterKind?
-    let domainFilter: String?
-    let availableDomains: [String]
-    let onSelectSmartFilter: (HomeSmartFilterKind) -> Void
-    let onSelectDomain: (String?) -> Void
-
-    @State private var isDomainMenuOpen = false
-
-    var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                ForEach(HomeSmartFilterKind.allCases) { kind in
-                    smartFilterPill(
-                        label: kind.label,
-                        isSelected: smartFilter == kind,
-                        accessibilityLabel: kind.label,
-                        accessibilityValue: smartFilter == kind ? "適用中" : "未適用"
-                    ) {
-                        onSelectSmartFilter(kind)
-                    }
-                }
-                domainPill
-            }
-            .padding(.horizontal, 14)
-        }
-        .frame(minHeight: 44)
-        .accessibilityIdentifier("home_smart_filters")
-    }
-
-    private var domainPill: some View {
-        Group {
-            if let domain = domainFilter {
-                smartFilterPill(
-                    label: "ドメイン: \(domain)",
-                    isSelected: true,
-                    accessibilityLabel: "ドメイン別",
-                    accessibilityValue: domain
-                ) {
-                    onSelectDomain(nil)
-                }
-            } else if !availableDomains.isEmpty {
-                Menu {
-                    ForEach(availableDomains, id: \.self) { domain in
-                        Button(domain) {
-                            onSelectDomain(domain)
-                        }
-                    }
-                } label: {
-                    HStack(spacing: 4) {
-                        Text("ドメイン別")
-                            .font(.system(size: 13, weight: .medium))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.65)
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 10, weight: .semibold))
-                    }
-                    .foregroundStyle(AppPalette.textSecondary)
-                    .padding(.horizontal, 10)
-                    .frame(height: 34)
-                    .background(Color.clear, in: Capsule())
-                    .overlay(Capsule().stroke(AppPalette.outline, lineWidth: 0.5))
-                    .contentShape(Capsule())
-                }
-                .accessibilityLabel("ドメイン別")
-                .accessibilityHint("ドメインを選んで絞り込みます")
-                .accessibilityIdentifier("home_smart_filter_domain_menu")
-            }
-        }
-    }
-
-    private func smartFilterPill(
-        label: String,
-        isSelected: Bool,
-        accessibilityLabel: String,
-        accessibilityValue: String,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            Text(label)
-                .font(.system(size: 13, weight: .medium))
-                .lineLimit(1)
-                .minimumScaleFactor(0.65)
-                .foregroundStyle(isSelected ? AppPalette.primary : AppPalette.textSecondary)
-                .padding(.horizontal, 10)
-                .frame(height: 34)
-                .background(isSelected ? AppPalette.selectedSurface : Color.clear, in: Capsule())
-                .overlay(Capsule().stroke(AppPalette.outline, lineWidth: 0.5))
-                .contentShape(Capsule())
-        }
-        .frame(minHeight: 44)
-        .buttonStyle(.plain)
-        .accessibilityLabel(accessibilityLabel)
-        .accessibilityValue(accessibilityValue)
-        .accessibilityHint("タップして絞り込みを切り替えます")
-    }
-}
-
 struct ArchiveEmptyStateCard: View {
     var body: some View {
         AppPanel {
@@ -2403,14 +2268,19 @@ func filteredEntries(
     selectedService: ServiceType,
     selectedLocalTagID: Int64? = nil,
     localTagAssignments: [Int64: Set<Int64>] = [:],
-    localTags: [LocalTagSummary] = []
+    localTags: [LocalTagSummary] = [],
+    selectedSharedTagID: String? = nil,
+    sharedTagAssignments: [Int64: Set<String>] = [:]
 ) -> [URLRecord] {
     return entries.filter { entry in
         let serviceMatches = selectedService == .all || entry.serviceType == selectedService
         let tagMatches = selectedLocalTagID.map { tagID in
             localTagAssignments[entry.id]?.contains(tagID) == true
         } ?? true
-        return serviceMatches && tagMatches
+        let sharedTagMatches = selectedSharedTagID.map { tagID in
+            sharedTagAssignments[entry.id]?.contains(tagID) == true
+        } ?? true
+        return serviceMatches && tagMatches && sharedTagMatches
     }
 }
 

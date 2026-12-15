@@ -73,6 +73,10 @@ class TagListViewModel(
         return tagRepository.renameGroup(groupId, name)
     }
 
+    suspend fun triggerSync(): Boolean {
+        return tagRepository.triggerSync()
+    }
+
     suspend fun deleteGroup(groupId: Long): SharedTagGroupMutationResult {
         return tagRepository.deleteGroup(groupId)
     }

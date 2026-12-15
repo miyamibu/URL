@@ -40,7 +40,6 @@ enum URLRules {
 
     static func extractAllFromCandidateGroups(_ candidateGroups: ShareCandidateGroups) -> ExtractedURLBatch {
         var normalizedURLs = OrderedSet<String>()
-        var truncatedToMaxURLs = false
         var sawOversizedInput = false
 
         for sourceCandidates in candidateGroups.orderedGroups {
@@ -54,7 +53,6 @@ enum URLRules {
                     guard normalizedURLs.append(normalized) else { continue }
                     if normalizedURLs.elements.count > maxExtractedURLsPerInput {
                         normalizedURLs.removeLast()
-                        truncatedToMaxURLs = true
                         return ExtractedURLBatch(
                             urls: Array(normalizedURLs.elements.prefix(maxBatchSaveURLsPerIntake)),
                             truncatedToMaxURLs: true,
@@ -66,7 +64,7 @@ enum URLRules {
         }
         return ExtractedURLBatch(
             urls: Array(normalizedURLs.elements.prefix(maxBatchSaveURLsPerIntake)),
-            truncatedToMaxURLs: truncatedToMaxURLs || normalizedURLs.elements.count > maxBatchSaveURLsPerIntake,
+            truncatedToMaxURLs: normalizedURLs.elements.count > maxBatchSaveURLsPerIntake,
             sawOversizedInput: sawOversizedInput
         )
     }
@@ -241,11 +239,11 @@ enum URLRules {
             components.port = nil
         }
 
-        var path = components.percentEncodedPath.isEmpty ? "/" : components.percentEncodedPath
-        while path.count > 1 && path.hasSuffix("/") {
-            path.removeLast()
+        let path = components.percentEncodedPath
+        if path.isEmpty || path.hasSuffix("/") {
+            let lastNonSlash = path.lastIndex { $0 != "/" }
+            components.percentEncodedPath = lastNonSlash.map { String(path[...$0]) } ?? "/"
         }
-        components.percentEncodedPath = path
 
         return components.url?.absoluteString
     }
@@ -381,11 +379,12 @@ enum URLRules {
 
     private static let shareTrailingPunctuation = CharacterSet(charactersIn: ".,、。!！?？;；")
 
+    private static let shareURLRegex = try? NSRegularExpression(
+        pattern: #"https?://[^\s<>()\[\]"']+"#, options: [.caseInsensitive]
+    )
+
     private static func extractURLCandidateRanges(from text: String) -> [NSRange] {
-        let pattern = #"https?://[^\s<>()\[\]"']+"#
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else {
-            return []
-        }
+        guard let regex = shareURLRegex else { return [] }
         let nsText = text as NSString
         return regex.matches(in: text, range: NSRange(location: 0, length: nsText.length)).map(\.range)
     }

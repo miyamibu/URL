@@ -206,7 +206,6 @@ import jp.mimac.urlsaver.domain.DeviceDiagnosticsInfo
 import jp.mimac.urlsaver.domain.LocalSuggestion
 import jp.mimac.urlsaver.domain.HomeEntryDisplayPreferences
 import jp.mimac.urlsaver.domain.HomeEntryLayout
-import jp.mimac.urlsaver.domain.HomeStaticFilter
 import jp.mimac.urlsaver.domain.EntryListSortKey
 import jp.mimac.urlsaver.domain.EntryListSortOrder
 import jp.mimac.urlsaver.domain.EntryCardDisplayMode
@@ -806,8 +805,6 @@ private fun MainScreen(
     val entryCardDisplayMode by viewModel.entryCardDisplayMode.collectAsStateWithLifecycle()
     val listSortOrder by viewModel.listSortOrder.collectAsStateWithLifecycle()
     val homeDisplayPreferences by viewModel.homeDisplayPreferences.collectAsStateWithLifecycle()
-    val homeStaticFilter by viewModel.homeStaticFilter.collectAsStateWithLifecycle()
-    val homeDomainFilter by viewModel.homeDomainFilter.collectAsStateWithLifecycle()
     val manualInputState by viewModel.manualInputState.collectAsStateWithLifecycle()
     val tagColorStore = context.appContainer().tagColorStore
     val tagColorChoices by tagColorStore.observeChoices().collectAsStateWithLifecycle(emptyMap())
@@ -936,35 +933,12 @@ private fun MainScreen(
             databaseMatchedEntryIds = databaseSearchMatchIds,
         )
     }
-    // 静的スマートフィルタ適用（項目6）: タグなし / 最近7日 / メモあり / ドメイン別
-    val smartFilteredEntries = remember(
-        searchFilteredEntries,
-        localTagEntryRefs,
-        homeStaticFilter,
-        homeDomainFilter,
-    ) {
-        applyHomeSmartFilters(
-            entries = searchFilteredEntries,
-            localTagEntryRefs = localTagEntryRefs,
-            staticFilter = homeStaticFilter,
-            domainFilter = homeDomainFilter,
-        )
-    }
-    val smartFilterActive = homeStaticFilter != null || homeDomainFilter != null
-    val displayedUiState = remember(uiState, searchQueryLocal, selectedMainLocalTagId, smartFilteredEntries, smartFilterActive) {
-        if (searchQueryLocal.isBlank() && selectedMainLocalTagId == null && !smartFilterActive) {
+    val displayedUiState = remember(uiState, searchQueryLocal, selectedMainLocalTagId, searchFilteredEntries) {
+        if (searchQueryLocal.isBlank() && selectedMainLocalTagId == null) {
             uiState
         } else {
-            uiState.copy(entries = smartFilteredEntries, scopeCount = smartFilteredEntries.size)
+            uiState.copy(entries = searchFilteredEntries, scopeCount = searchFilteredEntries.size)
         }
-    }
-    val availableHomeDomains = remember(uiState.entries) {
-        uiState.entries
-            .map { it.normalizedHost }
-            .filter { it.isNotBlank() }
-            .distinct()
-            .sorted()
-            .take(30)
     }
 
     var showPrivacyDialog by remember { mutableStateOf(false) }
@@ -2141,16 +2115,11 @@ private fun MainScreen(
                         entryCardDisplayMode = entryCardDisplayMode,
                         listSortOrder = listSortOrder,
                         homeDisplayPreferences = homeDisplayPreferences,
-                        homeStaticFilter = homeStaticFilter,
-                        homeDomainFilter = homeDomainFilter,
-                        availableDomains = availableHomeDomains,
                         onToggleHomeLayout = viewModel::toggleHomeLayout,
                         onToggleGridInfo = viewModel::toggleHomeGridInfo,
                         onSetListSortKey = viewModel::setListSortKey,
                         onToggleListSortDirection = viewModel::toggleListSortDirection,
                         onToggleImages = viewModel::toggleEntryCardDisplayMode,
-                        onSelectHomeStaticFilter = viewModel::selectHomeStaticFilter,
-                        onSelectHomeDomainFilter = viewModel::selectHomeDomainFilter,
                         mainListState = mainListState,
                         mainGridState = mainGridState,
                         onSelectService = {
@@ -3322,7 +3291,7 @@ private fun MainEntryList(
 
 @Composable
 @OptIn(ExperimentalFoundationApi::class)
-private fun HomeListControls(
+internal fun HomeListControls(
     order: EntryListSortOrder,
     mode: EntryCardDisplayMode,
     homeDisplayPreferences: HomeEntryDisplayPreferences,
@@ -3518,91 +3487,6 @@ private fun HomeListControls(
 }
 
 @Composable
-private fun HomeSmartFilterRow(
-    selectedFilter: HomeStaticFilter?,
-    selectedDomain: String?,
-    availableDomains: List<String>,
-    onSelectFilter: (HomeStaticFilter) -> Unit,
-    onSelectDomain: (String) -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 10.dp, vertical = 0.dp)
-            .horizontalScroll(rememberScrollState())
-            .testTag("home_smart_filters"),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        HomeStaticFilter.entries.forEach { filter ->
-            HomeSmartFilterPill(
-                label = filter.label,
-                selected = selectedFilter == filter,
-                onClick = { onSelectFilter(filter) },
-            )
-        }
-        if (selectedDomain != null) {
-            HomeSmartFilterPill(
-                label = stringResource(R.string.home_domain_filter, selectedDomain),
-                selected = true,
-                onClick = { onSelectDomain(selectedDomain) },
-            )
-        } else if (availableDomains.isNotEmpty()) {
-            var menuOpen by remember { mutableStateOf(false) }
-            Box {
-                HomeSmartFilterPill(
-                    label = stringResource(R.string.home_domain_group),
-                    selected = false,
-                    onClick = { menuOpen = true },
-                )
-                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                    availableDomains.forEach { domain ->
-                        DropdownMenuItem(
-                            text = { Text(domain) },
-                            onClick = {
-                                onSelectDomain(domain)
-                                menuOpen = false
-                            },
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun HomeSmartFilterPill(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
-    val containerColor = if (selected) OrbitTokens.primarySoftSurface else Color.Transparent
-    val contentColor = if (selected) OrbitTokens.primary else OrbitTokens.textMutedStrong
-    Box(
-        modifier = Modifier
-            .height(32.dp)
-            .border(BorderStroke(1.dp, OrbitTokens.outline), RoundedCornerShape(16.dp))
-            .background(containerColor, RoundedCornerShape(16.dp))
-            .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp)
-            .testTag("home_smart_filter_pill"),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = label,
-            color = contentColor,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Medium,
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Clip,
-        )
-    }
-}
-
-@Composable
 private fun LayoutSegmentControl(
     isGrid: Boolean,
     onLayout: () -> Unit,
@@ -3686,16 +3570,11 @@ private fun MainListContent(
     entryCardDisplayMode: EntryCardDisplayMode,
     listSortOrder: jp.mimac.urlsaver.domain.EntryListSortOrder,
     homeDisplayPreferences: HomeEntryDisplayPreferences,
-    homeStaticFilter: HomeStaticFilter?,
-    homeDomainFilter: String?,
-    availableDomains: List<String>,
     onToggleHomeLayout: () -> Unit,
     onToggleGridInfo: () -> Unit,
     onSetListSortKey: (jp.mimac.urlsaver.domain.EntryListSortKey) -> Unit,
     onToggleListSortDirection: () -> Unit,
     onToggleImages: () -> Unit,
-    onSelectHomeStaticFilter: (HomeStaticFilter) -> Unit,
-    onSelectHomeDomainFilter: (String) -> Unit,
     mainListState: androidx.compose.foundation.lazy.LazyListState,
     mainGridState: androidx.compose.foundation.lazy.grid.LazyGridState,
     onSelectService: (ServiceType) -> Unit,
@@ -3759,15 +3638,6 @@ private fun MainListContent(
             onLayout = onToggleHomeLayout,
             onGridInfo = onToggleGridInfo,
         )
-        if (homeStaticFilter != null || homeDomainFilter != null || availableDomains.isNotEmpty()) {
-            HomeSmartFilterRow(
-                selectedFilter = homeStaticFilter,
-                selectedDomain = homeDomainFilter,
-                availableDomains = availableDomains,
-                onSelectFilter = onSelectHomeStaticFilter,
-                onSelectDomain = onSelectHomeDomainFilter,
-            )
-        }
         if (onOpenGroups != null) {
             Row(
                 modifier = Modifier
@@ -8972,6 +8842,7 @@ private val AiHandoffProvider.iconResource: Int
         AiHandoffProvider.GEMINI -> R.drawable.ai_gemini
         AiHandoffProvider.CLAUDE -> R.drawable.ai_claude
         AiHandoffProvider.DEEP_SEEK -> R.drawable.ai_deepseek
+        AiHandoffProvider.MUSE -> R.drawable.ai_muse
     }
 
 @Composable
@@ -9072,29 +8943,6 @@ fun filterEntriesBySearch(
             entry.normalizedHost.lowercase().contains(normalizedQuery) ||
             filterLabelForService(entry.serviceType).lowercase().contains(normalizedQuery) ||
             entryTagNames.any { it.contains(normalizedQuery) }
-    }
-}
-
-/**
- * 項目6: 静的スマートフィルタ（タグなし / 最近7日 / メモあり / ドメイン別）。
- * 静的フィルタとドメインは排他。どちらも未選択ならそのまま返す。
- */
-internal fun applyHomeSmartFilters(
-    entries: List<UrlEntryEntity>,
-    localTagEntryRefs: List<LocalTagEntryRef>,
-    staticFilter: HomeStaticFilter?,
-    domainFilter: String?,
-): List<UrlEntryEntity> {
-    if (staticFilter == null && domainFilter == null) return entries
-    val taggedEntryIds = localTagEntryRefs.mapTo(mutableSetOf()) { it.entryId }
-    val sevenDaysAgoMillis = System.currentTimeMillis() - 7L * 24L * 60L * 60L * 1_000L
-    return entries.filter { entry ->
-        when (staticFilter) {
-            HomeStaticFilter.UNTAGGED -> entry.id !in taggedEntryIds
-            HomeStaticFilter.RECENT_7_DAYS -> entry.createdAt >= sevenDaysAgoMillis
-            HomeStaticFilter.WITH_MEMO -> entry.memo.isNotBlank()
-            null -> true
-        } && (domainFilter == null || entry.normalizedHost == domainFilter)
     }
 }
 

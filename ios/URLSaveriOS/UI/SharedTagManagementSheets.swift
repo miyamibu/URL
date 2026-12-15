@@ -7,6 +7,10 @@ struct SharedTagDetailSheet: View {
     @ObservedObject var model: URLSaverAppModel
     let remoteTagID: String
     @Binding var displayMode: EntryListDisplayMode
+    @Binding var sortOption: EntryListSortOption
+    @Binding var isSortAscending: Bool
+    @Binding var homeEntryLayout: HomeEntryLayout
+    @Binding var gridInfoVisible: Bool
 
     @State private var tag: SharedTagSummary?
     @State private var entries: [URLRecord] = []
@@ -24,6 +28,7 @@ struct SharedTagDetailSheet: View {
     @State private var pendingRemovalTasks: [Int64: Task<Void, Never>] = [:]
     @State private var undoNotice: SharedTagUndoNotice?
     @State private var pendingOwnershipTransferMember: SharedTagMemberSummary?
+    @State private var isShowingSyncStatus = false
 
     var body: some View {
         GeometryReader { proxy in
@@ -35,7 +40,7 @@ struct SharedTagDetailSheet: View {
                 ScreenContainer {
                     VStack(spacing: 0) {
                         ScreenHeader(
-                            title: "共有タグ",
+                            title: LocalizedStringKey(tag?.name ?? "共有タグ"),
                             leadingButton: ScreenHeaderButton(
                                 icon: "chevron.left",
                                 accessibilityLabel: "戻る",
@@ -48,31 +53,48 @@ struct SharedTagDetailSheet: View {
                         if let tag {
                             ScrollView {
                                 VStack(alignment: .leading, spacing: 8) {
-                                    actionRow(for: tag)
                                     syncedTagInfo(for: tag)
                                     Divider().overlay(AppPalette.outlineSoft.opacity(0.5))
                                     SharedTagMembersStrip(
                                         members: members,
                                         canTransferOwnership: tag.currentUserRole == .owner,
-                                        onTransferOwnership: { pendingOwnershipTransferMember = $0 }
+                                        onTransferOwnership: { pendingOwnershipTransferMember = $0 },
+                                        canInvite: canInvite(tag),
+                                        onInvite: { shareInviteLink() }
                                     )
                                     Divider().overlay(AppPalette.outlineSoft.opacity(0.5))
                                     sharedTagCountRow(count: visibleEntries.count, for: tag)
+                                    MainEntryListControlRow(
+                                        sortOption: $sortOption,
+                                        isAscending: $isSortAscending,
+                                        displayMode: $displayMode,
+                                        homeEntryLayout: $homeEntryLayout,
+                                        gridInfoVisible: $gridInfoVisible
+                                    )
+                                    .frame(width: contentWidth - 32)
 
                                     if visibleEntries.isEmpty {
                                         SharedTagEmptyState(canAdd: canEdit(tag))
                                             .frame(maxWidth: .infinity, minHeight: 200)
                                             .padding(.vertical, 16)
+                                    } else if homeEntryLayout == .thumbnailGrid {
+                                        let sorted = sortedEntriesForDisplay(visibleEntries, by: sortOption, ascending: isSortAscending)
+                                        let gridCardWidth = max((contentWidth - 32 - 12) / 2, 0)
+                                        LazyVGrid(
+                                            columns: [
+                                                GridItem(.flexible(), spacing: 12),
+                                                GridItem(.flexible(), spacing: 12),
+                                            ],
+                                            spacing: 12
+                                        ) {
+                                            ForEach(sorted) { entry in
+                                                detailEntryCard(entry, cardWidth: gridCardWidth, for: tag)
+                                            }
+                                        }
                                     } else {
-                                        ForEach(visibleEntries) { entry in
-                                            SwipeableSharedTagEntryCard(
-                                                entry: entry,
-                                                displayMode: displayMode,
-                                                cardWidth: contentWidth - 32,
-                                                canRemove: canEdit(tag),
-                                                onTap: { navigationPath.append(entry.id) },
-                                                onRemove: { scheduleRemoveEntryFromSharedTag(entry.id) }
-                                            )
+                                        let sorted = sortedEntriesForDisplay(visibleEntries, by: sortOption, ascending: isSortAscending)
+                                        ForEach(sorted) { entry in
+                                            detailEntryCard(entry, cardWidth: contentWidth - 32, for: tag)
                                         }
                                     }
                                 }
@@ -128,6 +150,20 @@ struct SharedTagDetailSheet: View {
             set: { if !$0 { shareItems = [] } }
         )) {
             ActivityShareSheet(items: shareItems)
+        }
+        .alert("同期", isPresented: $isShowingSyncStatus) {
+            Button("今すぐ同期") {
+                Task { await syncAndReload() }
+            }
+            Button("閉じる", role: .cancel) {}
+        } message: {
+            if isSyncing {
+                Text("同期中です")
+            } else if let lastSynced = tag?.lastSyncedAt {
+                Text("最終同期: \(formatSyncedDate(lastSynced))")
+            } else {
+                Text("同期記録はまだありません")
+            }
         }
         .alert("共有タグを削除", isPresented: $isShowingDeleteConfirmation) {
             Button("キャンセル", role: .cancel) {}
@@ -273,35 +309,14 @@ struct SharedTagDetailSheet: View {
 
     private func sharedTagHeaderStatus(for tag: SharedTagSummary) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
-            SharedTagTitleSyncStatus(isSyncing: isSyncing, syncNotice: syncNotice, lastSyncedAt: tag.lastSyncedAt)
+            Button {
+                isShowingSyncStatus = true
+            } label: {
+                SharedTagTitleSyncStatus(isSyncing: isSyncing, syncNotice: syncNotice, lastSyncedAt: tag.lastSyncedAt)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("同期の状態を開く")
             sharedTagRoleBadge(for: tag)
-        }
-        .padding(.trailing, 10)
-    }
-
-    private func actionRow(for tag: SharedTagSummary) -> some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: dynamicTypeSize.isAccessibilitySize ? 112 : 60), spacing: 8)], spacing: 10) {
-            captionAction(title: "表示", icon: displayMode == .rich ? "eye" : "list.bullet", tint: 0xE6EAF9,
-                          accessibilityLabel: displayMode == .rich ? "画像なし表示へ切り替える" : "画像つき表示へ切り替える") {
-                displayMode = displayMode == .rich ? .compact : .rich
-            }
-            captionAction(title: "更新", icon: "arrow.clockwise", tint: 0xDCF1EC, accessibilityLabel: "共有タグを更新") {
-                Task { await syncAndReload() }
-            }
-            .disabled(isSyncing)
-            if canEdit(tag) {
-                captionAction(title: "リンク追加", icon: "link.badge.plus", tint: 0xF8E3EC,
-                              accessibilityLabel: "保存済みリンクをこの共有タグに追加") {
-                    isShowingAddEntrySheet = true
-                }
-                .disabled(isWorking)
-            }
-            if canInvite(tag) {
-                captionAction(title: "招待", icon: "person.badge.plus", tint: 0xE3EAFB, accessibilityLabel: "共有招待リンクを共有") {
-                    shareInviteLink()
-                }
-                .disabled(isWorking)
-            }
             if canDelete(tag) || canLeave(tag) {
                 Menu {
                     if canDelete(tag) {
@@ -311,38 +326,34 @@ struct SharedTagDetailSheet: View {
                         Button("この共有タグから抜ける", role: .destructive) { isShowingLeaveConfirmation = true }
                     }
                 } label: {
-                    captionActionLabel(title: "管理", icon: "gearshape", tint: 0xEFE4F6)
+                    Image(systemName: "ellipsis.circle")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(AppPalette.textSecondary)
                 }
-                .disabled(isWorking)
-                .accessibilityLabel("共有タグを管理")
+                .accessibilityLabel("共有タグの管理")
             }
         }
-        .padding(.vertical, 0)
+        .padding(.trailing, 10)
     }
 
-    private func captionAction(title: String, icon: String, tint: Int, accessibilityLabel: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            captionActionLabel(title: title, icon: icon, tint: tint)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(accessibilityLabel)
-    }
-
-    private func captionActionLabel(title: String, icon: String, tint: Int) -> some View {
-        VStack(spacing: 6) {
-            Image(systemName: icon)
-                .font(.system(size: 21, weight: .semibold))
-                .foregroundStyle(AppPalette.textSecondary)
-                .frame(width: 44, height: 44)
-                .background(Color(UIColor(hex: tint)), in: Circle())
-            Text(title)
-                .font(.system(.caption, design: .rounded).weight(.semibold))
-                .foregroundStyle(AppPalette.textSecondary)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .frame(maxWidth: .infinity, minHeight: 64, alignment: .top)
+    private func detailEntryCard(_ entry: URLRecord, cardWidth: CGFloat, for tag: SharedTagSummary) -> some View {
+        EntryCardView(
+            entry: entry,
+            timestampLabel: "保存",
+            displayMode: displayMode,
+            cardWidth: cardWidth,
+            gridInfoVisible: homeEntryLayout == .thumbnailGrid ? gridInfoVisible : nil
+        )
+        .frame(width: cardWidth)
         .contentShape(Rectangle())
+        .onTapGesture { navigationPath.append(entry.id) }
+        .contextMenu {
+            if canEdit(tag) {
+                Button("このタグから外す", role: .destructive) {
+                    scheduleRemoveEntryFromSharedTag(entry.id)
+                }
+            }
+        }
     }
 
     @ViewBuilder
@@ -361,36 +372,10 @@ struct SharedTagDetailSheet: View {
                     .foregroundStyle(AppPalette.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            HStack(spacing: 8) {
-                if let lastSynced = tag.lastSyncedAt {
-                    Text("最終同期: \(formatSyncedDate(lastSynced))")
-                        .font(.caption)
-                        .foregroundStyle(AppPalette.textSecondary)
-                } else {
-                    Text("同期記録なし")
-                        .font(.caption)
-                        .foregroundStyle(AppPalette.textSecondary)
-                }
-                Spacer()
-                if !isSyncing {
-                    Button {
-                        Task { await triggerSync() }
-                    } label: {
-                        Label("再同期", systemImage: "arrow.clockwise")
-                            .font(.caption)
-                            .foregroundStyle(AppPalette.primaryStrong)
-                    }
-                    .buttonStyle(.plain)
-                } else {
-                    ProgressView()
-                        .scaleEffect(0.6)
-                        .tint(AppPalette.primaryStrong)
-                }
-            }
         }
     }
 
-    private func sharedTagCountRow(count: Int, for _: SharedTagSummary) -> some View {
+    private func sharedTagCountRow(count: Int, for tag: SharedTagSummary) -> some View {
         HStack(spacing: 10) {
             Text("保存リンク")
                 .font(.system(.headline, design: .rounded).weight(.heavy))
@@ -399,8 +384,18 @@ struct SharedTagDetailSheet: View {
             Text("\(count)件")
                 .font(.system(.subheadline, design: .rounded).weight(.semibold))
                 .foregroundStyle(AppPalette.textSecondary)
+            if canEdit(tag) {
+                Button {
+                    isShowingAddEntrySheet = true
+                } label: {
+                    Label("リンク追加", systemImage: "link.badge.plus")
+                        .font(.system(.subheadline, design: .rounded).weight(.bold))
+                        .foregroundStyle(AppPalette.primaryStrong)
+                }
+                .buttonStyle(.plain)
+                .disabled(isWorking)
+            }
         }
-        .accessibilityElement(children: .combine)
     }
 
     private func shareInviteLink() {
@@ -558,29 +553,63 @@ private struct SharedTagMembersStrip: View {
     let members: [SharedTagMemberSummary]
     let canTransferOwnership: Bool
     let onTransferOwnership: (SharedTagMemberSummary) -> Void
+    let canInvite: Bool
+    let onInvite: () -> Void
 
     @State private var selectedMember: SharedTagMemberSummary?
+    @State private var isExpanded = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("参加者 \(members.count)名")
-                .font(.system(size: 15, weight: .heavy, design: .rounded))
-                .foregroundStyle(AppPalette.textPrimary)
-
-            if members.isEmpty {
-                Text("同期が完了すると参加者が表示されます。")
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundStyle(AppPalette.textSecondary)
-            } else {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(alignment: .top, spacing: 10) {
-                        ForEach(members) { member in
-                            SharedTagMemberAvatar(member: member) {
-                                selectedMember = member
-                            }
+            Button {
+                isExpanded.toggle()
+            } label: {
+                HStack(spacing: 8) {
+                    HStack(spacing: -6) {
+                        ForEach(members.prefix(3)) { member in
+                            Image(systemName: member.isCurrentUser ? "person.crop.circle.fill.badge.checkmark" : "person.crop.circle.fill")
+                                .font(.system(size: 22, weight: .semibold))
+                                .symbolRenderingMode(.hierarchical)
+                                .foregroundStyle(AppPalette.textSecondary)
                         }
                     }
-                    .padding(.vertical, 2)
+                    Text("参加者 \(members.count)名")
+                        .font(.system(size: 15, weight: .heavy, design: .rounded))
+                        .foregroundStyle(AppPalette.textPrimary)
+                    Spacer()
+                    Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(AppPalette.textSecondary)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(isExpanded ? "参加者を閉じる" : "参加者を開く")
+
+            if isExpanded {
+                if members.isEmpty {
+                    Text("同期が完了すると参加者が表示されます。")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(AppPalette.textSecondary)
+                } else {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(alignment: .top, spacing: 10) {
+                            ForEach(members) { member in
+                                SharedTagMemberAvatar(member: member) {
+                                    selectedMember = member
+                                }
+                            }
+                        }
+                        .padding(.vertical, 2)
+                    }
+                }
+                if canInvite {
+                    Button(action: onInvite) {
+                        Label("参加者を招待", systemImage: "person.badge.plus")
+                            .font(.system(size: 15, weight: .bold, design: .rounded))
+                            .foregroundStyle(AppPalette.primaryStrong)
+                    }
+                    .buttonStyle(.plain)
                 }
             }
         }
@@ -818,6 +847,24 @@ struct EntrySharedTagAssignmentSheet: View {
     @State private var isOperationMessageError = false
     @State private var selectedTagForDetail: String?
     @State private var sharedTagDisplayMode: EntryListDisplayMode = .rich
+    @AppStorage("entryListSortOption") private var detailSortOptionRaw = EntryListSortOption.addedDate.rawValue
+    @AppStorage("entryListSortAscending") private var detailSortAscending = false
+    @AppStorage("homeEntryLayout") private var detailHomeEntryLayoutRaw = HomeEntryLayout.list.rawValue
+    @AppStorage("homeGridInfoVisible") private var detailGridInfoVisible = true
+
+    private var detailSortOptionBinding: Binding<EntryListSortOption> {
+        Binding(
+            get: { EntryListSortOption(rawValue: detailSortOptionRaw) ?? .addedDate },
+            set: { detailSortOptionRaw = $0.rawValue }
+        )
+    }
+
+    private var detailHomeEntryLayoutBinding: Binding<HomeEntryLayout> {
+        Binding(
+            get: { HomeEntryLayout(rawValue: detailHomeEntryLayoutRaw) ?? .list },
+            set: { detailHomeEntryLayoutRaw = $0.rawValue }
+        )
+    }
 
     var body: some View {
         ScreenContainer {
@@ -1018,7 +1065,11 @@ struct EntrySharedTagAssignmentSheet: View {
                 SharedTagDetailSheet(
                     model: model,
                     remoteTagID: selectedTagForDetail,
-                    displayMode: $sharedTagDisplayMode
+                    displayMode: $sharedTagDisplayMode,
+                    sortOption: detailSortOptionBinding,
+                    isSortAscending: $detailSortAscending,
+                    homeEntryLayout: detailHomeEntryLayoutBinding,
+                    gridInfoVisible: $detailGridInfoVisible
                 )
                 .presentationDetents([.large])
                 .presentationDragIndicator(.visible)

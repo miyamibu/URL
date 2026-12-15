@@ -200,7 +200,11 @@ else
   ok "no .env.production file"
 fi
 
-if rg -n 'contentReference\[oaicite|oaicite' docs .agents/skills AGENTS.md >/tmp/rinbam-oaicite-check.txt 2>/dev/null; then
+citation_inputs=(docs DESIGN.md AGENTS.md)
+if [[ -d .agents/skills ]]; then
+  citation_inputs+=(.agents/skills)
+fi
+if rg -n 'contentReference\[oaicite|oaicite' "${citation_inputs[@]}" >/tmp/rinbam-oaicite-check.txt 2>/dev/null; then
   cat /tmp/rinbam-oaicite-check.txt
   fail "invalid citation marker found"
 else

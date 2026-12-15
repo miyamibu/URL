@@ -12,7 +12,6 @@ import jp.mimac.urlsaver.data.UrlEntryEntity
 import jp.mimac.urlsaver.domain.AssignTagResult
 import jp.mimac.urlsaver.domain.CreateTagResult
 import jp.mimac.urlsaver.domain.EntryCardDisplayMode
-import jp.mimac.urlsaver.domain.HomeStaticFilter
 import jp.mimac.urlsaver.domain.RecordState
 import jp.mimac.urlsaver.domain.ServiceType
 import jp.mimac.urlsaver.domain.ShareSaveResult
@@ -43,10 +42,6 @@ class MainListViewModel(
 
     private val selectedService = MutableStateFlow(ServiceType.ALL)
     private val entrySourceState = MutableStateFlow(EntrySourceUiState())
-    private val _homeStaticFilter = MutableStateFlow<HomeStaticFilter?>(null)
-    val homeStaticFilter: StateFlow<HomeStaticFilter?> = _homeStaticFilter
-    private val _homeDomainFilter = MutableStateFlow<String?>(null)
-    val homeDomainFilter: StateFlow<String?> = _homeDomainFilter
     private val _manualInputState = MutableStateFlow(restoreManualInputUiState(savedStateHandle))
     val manualInputState: StateFlow<ManualInputUiState> = _manualInputState
     private val manualSaveEventChannel = Channel<ManualSaveEvent>(capacity = Channel.BUFFERED)
@@ -95,21 +90,6 @@ class MainListViewModel(
 
     fun selectService(serviceType: ServiceType) {
         selectedService.value = serviceType
-    }
-
-    fun selectHomeStaticFilter(filter: HomeStaticFilter?) {
-        _homeStaticFilter.value = if (_homeStaticFilter.value == filter) null else filter
-        if (_homeStaticFilter.value == null) _homeDomainFilter.value = null
-    }
-
-    fun selectHomeDomainFilter(domain: String?) {
-        _homeDomainFilter.value = if (_homeDomainFilter.value == domain) null else domain
-        _homeStaticFilter.value = null
-    }
-
-    fun clearHomeSmartFilters() {
-        _homeStaticFilter.value = null
-        _homeDomainFilter.value = null
     }
 
     suspend fun searchEntryIds(query: String): Set<Long> {

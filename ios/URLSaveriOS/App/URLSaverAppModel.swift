@@ -245,6 +245,7 @@ final class URLSaverAppModel: ObservableObject {
     @Published private(set) var isGroupInviteStatusVisible: Bool = false
     @Published private(set) var localTags: [LocalTagSummary] = []
     @Published private(set) var localTagAssignments: [Int64: Set<Int64>] = [:]
+    @Published private(set) var sharedTagAssignments: [Int64: Set<String>] = [:]
     @Published private(set) var chatGptPersonalLinkSettings = ChatGptPersonalLinkSettings()
     @Published private(set) var isUpdatingChatGptPersonalLinkSync = false
     @Published private(set) var mediaSaveRevision = 0
@@ -316,11 +317,14 @@ final class URLSaverAppModel: ObservableObject {
             let nextArchivedEntries = try services.repository.observeArchiveSnapshot()
             let nextLocalTags = try services.repository.loadLocalTags()
             let nextLocalTagAssignments = try services.repository.loadLocalTagAssignments()
+            let nextSharedTagAssignments = ((try? services.sharedTagCloud.loadVisibleTagsByEntryID(entries: nextActiveEntries)) ?? [:])
+                .mapValues { tags in Set(tags.map(\.remoteTagID)) }
 
             activeEntries = nextActiveEntries
             archivedEntries = nextArchivedEntries
             localTags = nextLocalTags
             localTagAssignments = nextLocalTagAssignments
+            sharedTagAssignments = nextSharedTagAssignments
             activeEntriesLoadState = entryListLoadState(for: nextActiveEntries)
             archivedEntriesLoadState = entryListLoadState(for: nextArchivedEntries)
             saveRecentWidgetSnapshot(from: nextActiveEntries)
@@ -1405,6 +1409,11 @@ final class URLSaverAppModel: ObservableObject {
         } catch {
             enqueueNotification(AppNotification(message: "共有タグクラウドからサインアウトできませんでした", actionLabel: nil, action: nil, autoDismissAfter: 4))
         }
+    }
+
+    func syncSharedTagCloudOnScreenOpen() async {
+        _ = await services.sharedTagCloud.syncCurrentSession()
+        await refreshSharedTagCloudState()
     }
 
     @discardableResult

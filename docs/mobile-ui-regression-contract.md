@@ -17,7 +17,7 @@ Android/iPhone のホーム、カード一覧、タグ管理、詳細タグ欄�
 この領域を触る変更は、次の一本道を通す。
 
 1. `AGENTS.md` を読む。
-2. `.agents/skills/rinbam-single-route/SKILL.md` を読む。
+2. この文書の「Rinbam Single Route」を読む。
 3. この契約を読む。
 4. 変更前に `python3 scripts/verify_mobile_ui_contract.py` を実行し、既存の崩れを先に把握する。
 5. Android/iOS の片側だけを直す場合も、対応する反対側の契約を壊していないか確認する。
@@ -38,7 +38,7 @@ Android/iPhone のホーム、カード一覧、タグ管理、詳細タグ欄�
 - タグ詳細/共有タグ詳細の上段にも Info/ビックリマーク系の説明アイコンを復活させない。
 - 使い方は book/bookmark 系の既存導線を使う。
 - 下部バーは `グループ` / `エクスポート` / 中央 `+` / `タグ` / `アーカイブ` を維持する。
-- `AI` は下部5アクションへ追加せず、ホーム右下の `タグ` / `アーカイブ` より上に独立した導線として置く。押下後は `ChatGPT` / `Gemini` / `Claude` / `DeepSeek` の順で選択する。
+- `AI` は下部5アクションへ追加せず、ホーム右下の `タグ` / `アーカイブ` より上に独立した導線として置く。押下後は `ChatGPT` / `Gemini` / `Claude` / `DeepSeek` / `Muse` の順で選択する。
 
 ### Local Tags On Cards
 - 次の見出し・チップ表示は、通常の一覧と2列の情報表示ONに適用する。2列の情報表示OFFでは画像だけを表示し、自作タグ・タイトルは読み上げラベルに保持する。
@@ -99,7 +99,7 @@ Android/iPhone のホーム、カード一覧、タグ管理、詳細タグ欄�
 
 ### ChatGPT Manual Handoff
 
-- 正式な入口はホーム右下の `タグ` / `アーカイブ` より上に置く独立した `AI`。エクスポート画面内のモード切替と下部バーの6個目は追加しない。`ChatGPT` / `Gemini` / `Claude` / `DeepSeek` をこの順で選べる。
+- 正式な入口はホーム右下の `タグ` / `アーカイブ` より上に置く独立した `AI`。エクスポート画面内のモード切替と下部バーの6個目は追加しない。`ChatGPT` / `Gemini` / `Claude` / `DeepSeek` / `Muse` をこの順で選べる。
 - provider一覧は各行の左先頭に公式アイコンを置き、名称と行全体のタップ領域を維持する。画像生成でブランドアイコンを代用しない。
 - ユーザーは自作タグを1件以上選び、複数選択時はいずれかのタグに該当するURLを対象とする。共有タグは選択肢に出さない。
 - 専用ページは自作タグ選択、対象件数、除外件数、選択したproviderへの送信を中心にし、全URL一覧や長い説明、別のZIP作成ボタン、確認チェックを常設しない。既知のemail/phone/token-like/Supabase/JWT/local-pathパターンは生成時に伏せ字にする。
@@ -165,3 +165,69 @@ xcodebuild -workspace ios/URLSaveriOS.xcworkspace -scheme URLSaveriOS -destinati
 - 静的ガードが落ちたら、先に契約違反を直す。
 - ユーザーの新しい明示指示がこの契約と衝突する場合は、コードを変える前にこの契約も同じ差分で更新する。
 - 古いコミットへ戻す作業では、`git checkout --` / broad restore で進めず、対象ファイルと戻す理由を明示し、DB/schema差分を確認する。
+
+## Rinbam Single Route
+
+Use before changing りんばむ Android/iOS mobile UI, tag/card/detail screens, device verification, or any rollback/restoration work that could reintroduce old UI regressions.
+
+### Goal
+Keep Android/iPhone changes on one consistent route so old UI and schema regressions do not return.
+
+### Context
+This repo has Android Compose and iOS SwiftUI implementations for the same URL-saving product. Recent regressions came from restoring code without a single UI contract, wiring only one layer of tag behavior, and mixing build/install proof with real UI proof.
+
+### Constraints
+- User-facing explanations and reports must be in Japanese.
+- Do not delete app data, reset databases, uninstall real-device apps, or use destructive migrations without explicit approval.
+- Do not use broad git restore/checkout to "fix" UI drift. Read the current files and patch only the intended hunks.
+- Do not treat iPhone `devicectl` install/launch as physical UI proof.
+- Keep artifacts and implementation/source changes separate in reports and commit decisions.
+
+### Canonical Sources
+Read these before editing affected files:
+
+1. `AGENTS.md`
+2. `DESIGN.md` for UI/UX changes
+3. `docs/mobile-ui-regression-contract.md`
+4. Current Android/iOS source files for the exact surfaces being changed
+
+### Required Baseline Check
+Run this before and after touching the affected mobile UI/tag/card/detail route:
+
+```bash
+python3 scripts/verify_mobile_ui_contract.py
+```
+
+If it fails before editing, report that the baseline is already dirty and fix the contract violation first unless the user explicitly asked for read-only investigation.
+
+### Work Route
+1. Classify the change lane: UI display, tag/card wiring, data/schema, device proof, backend/media, or docs only.
+2. Read both platform surfaces when the user-visible behavior exists on both Android and iPhone.
+3. For card/tag changes, preserve the path from repository/model assignment -> screen map -> card props -> card rendering.
+4. For restored older code, check Android Room `version`, available migrations, and any connected real-device `PRAGMA user_version` before installing.
+5. Patch the smallest coherent set of files.
+6. Run `python3 scripts/verify_mobile_ui_contract.py`.
+7. Run the closest build/test/lint checks for the changed platforms.
+8. If installing on devices, use canonical IDs only and keep proof categories separate:
+   - Android real-device foreground/screenshot proof
+   - iPhone install/launch proof
+   - iPhone Appium/WDA UI operation proof
+
+### Must Preserve
+- Home should not regain the removed Info/privacy top-bar icon.
+- Home must keep local tag chips and the local `+` in the same top horizontal row as service filters, while keeping the shared-tag `+` route separate.
+- Entry cards must receive local tag names and show them instead of service/time when present.
+- Detail local-tag heading must be `自作タグ`; shared-tag heading must be `共有タグ`.
+- Local tag management must not show `リンク` / `JSON` share controls or the old large text `削除` label.
+- Real-device DB data must not be cleared to bypass Room migration issues.
+
+### Done When
+- Contract check passes.
+- Relevant Android/iOS build/test/lint checks have been run or clearly marked not run.
+- Device verification, if requested, reports the exact package/bundle, device, backend, artifact paths, and any `NOT VERIFIED` boundary.
+- Final report names the changed files and explains any remaining risk.
+
+### Failure Handling
+- If old UI returns, stop adding features and restore the contract first.
+- If code and contract disagree, update the contract only when the user's current instruction explicitly changes the desired behavior.
+- If schema drift is found, add a preserving forward migration or stop and report why it cannot be made safe.

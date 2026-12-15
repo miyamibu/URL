@@ -141,6 +141,7 @@ jobs:
         run: >-
           python3 -m unittest
           tests/test_media_resolver_backend.py
+          tests/test_cached_media_range_properties.py
           scripts/test_verify_admin_e2e.py
           scripts/test_verify_release_manifest.py
 

@@ -98,6 +98,7 @@ enum AIHandoffProvider: String, CaseIterable, Identifiable {
     case gemini = "Gemini"
     case claude = "Claude"
     case deepSeek = "DeepSeek"
+    case muse = "Muse"
 
     var id: String { rawValue }
     var displayName: String { rawValue }
@@ -108,6 +109,7 @@ enum AIHandoffProvider: String, CaseIterable, Identifiable {
         case .gemini: return "AiGemini"
         case .claude: return "AiClaude"
         case .deepSeek: return "AiDeepSeek"
+        case .muse: return "AiMuse"
         }
     }
 
@@ -117,6 +119,7 @@ enum AIHandoffProvider: String, CaseIterable, Identifiable {
         case .gemini: return URL(string: "https://gemini.google.com/")!
         case .claude: return URL(string: "https://claude.ai/new")!
         case .deepSeek: return URL(string: "https://chat.deepseek.com/")!
+        case .muse: return URL(string: "https://muse.ai/")!
         }
     }
 
@@ -1746,81 +1749,6 @@ private enum SelectedExportItemKind: String, Hashable {
     case scope
     case service
     case tag
-}
-
-private struct TagFlowLayout: Layout {
-    var horizontalSpacing: CGFloat
-    var verticalSpacing: CGFloat
-
-    func sizeThatFits(
-        proposal: ProposedViewSize,
-        subviews: Subviews,
-        cache: inout ()
-    ) -> CGSize {
-        let maxWidth = proposal.width ?? .infinity
-        let rows = rows(in: maxWidth, subviews: subviews)
-        let width = rows.map(\.width).max() ?? 0
-        let height = rows.reduce(CGFloat.zero) { total, row in
-            total + row.height
-        } + CGFloat(max(rows.count - 1, 0)) * verticalSpacing
-        return CGSize(width: width, height: height)
-    }
-
-    func placeSubviews(
-        in bounds: CGRect,
-        proposal: ProposedViewSize,
-        subviews: Subviews,
-        cache: inout ()
-    ) {
-        var y = bounds.minY
-        for row in rows(in: bounds.width, subviews: subviews) {
-            var x = bounds.minX
-            for item in row.items {
-                subviews[item.index].place(
-                    at: CGPoint(x: x, y: y),
-                    proposal: ProposedViewSize(item.size)
-                )
-                x += item.size.width + horizontalSpacing
-            }
-            y += row.height + verticalSpacing
-        }
-    }
-
-    private func rows(in maxWidth: CGFloat, subviews: Subviews) -> [Row] {
-        var rows: [Row] = []
-        var current = Row()
-
-        for index in subviews.indices {
-            let measured = subviews[index].sizeThatFits(.unspecified)
-            let size = CGSize(width: min(measured.width, maxWidth), height: measured.height)
-            let nextWidth = current.items.isEmpty ? size.width : current.width + horizontalSpacing + size.width
-
-            if !current.items.isEmpty && nextWidth > maxWidth {
-                rows.append(current)
-                current = Row()
-            }
-
-            current.items.append(Item(index: index, size: size))
-            current.width = current.items.count == 1 ? size.width : current.width + horizontalSpacing + size.width
-            current.height = max(current.height, size.height)
-        }
-
-        if !current.items.isEmpty {
-            rows.append(current)
-        }
-        return rows
-    }
-
-    private struct Row {
-        var items: [Item] = []
-        var width: CGFloat = 0
-        var height: CGFloat = 0
-    }
-
-    private struct Item {
-        let index: Int
-        let size: CGSize
-    }
 }
 
 private struct ExportDocumentPicker: UIViewControllerRepresentable {

@@ -22,7 +22,7 @@ class ReleaseManifestTests(unittest.TestCase):
     def test_migration_head_is_latest_timestamp(self) -> None:
         self.assertEqual(
             verify_release_manifest.parse_migration_head(ROOT / "supabase/migrations"),
-            "20261013090000_auto_group_for_shared_tag_invite_accept.sql",
+            "20261115120000_list_shared_tag_group_invites.sql",
         )
 
     def test_stale_manifest_version_is_reported(self) -> None:

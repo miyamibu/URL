@@ -41,9 +41,6 @@ struct RootView: View {
     @State private var selectedArchiveService: ServiceType = .all
     @State private var selectedMainLocalTagID: Int64?
     @State private var selectedArchiveLocalTagID: Int64?
-    // 項目6: ホームの静的スマートフィルタ状態（MainScreenと絞り込みチェーンで共有）
-    @State private var homeSmartFilterKind: HomeSmartFilterKind?
-    @State private var homeSmartDomainFilter: String?
     @AppStorage("entryListDisplayMode") private var displayModeRaw = EntryListDisplayMode.rich.rawValue
     @AppStorage("entryListSortOption") private var sortOptionRaw = EntryListSortOption.addedDate.rawValue
     @AppStorage("entryListSortAscending") private var isSortAscending = false
@@ -148,7 +145,6 @@ struct RootView: View {
     @ViewBuilder
     private func tabContent(
         mainDisplayedEntries: [URLRecord],
-        mainAvailableDomains: [String],
         showsPendingInviteBanner: Bool
     ) -> some View {
         switch model.selectedTab {
@@ -156,7 +152,6 @@ struct RootView: View {
             MainScreen(
                 entries: mainDisplayedEntries,
                 totalEntries: model.activeEntries,
-                availableDomains: mainAvailableDomains,
                 pendingInviteRecord: model.pendingInviteRecord,
                 localTags: model.localTags,
                 localTagAssignments: model.localTagAssignments,
@@ -170,8 +165,6 @@ struct RootView: View {
                 isSortAscending: $isSortAscending,
                 homeEntryLayout: homeEntryLayoutBinding,
                 homeGridInfoVisible: $homeGridInfoVisible,
-                homeSmartFilter: $homeSmartFilterKind,
-                homeSmartDomainFilter: $homeSmartDomainFilter,
                 isShowingUsageGuide: $isShowingUsageGuide,
                 isShowingSearchBar: $isShowingSearchBar,
                 isShowingMainMenu: $isShowingMainMenu,
@@ -365,27 +358,18 @@ struct RootView: View {
                 localTagAssignments: model.localTagAssignments,
                 databaseMatchedEntryIDs: databaseSearchMatchIDs
             )
-            // 項目6: 静的スマートフィルタ適用（タグなし / 最近7日 / メモあり / ドメイン別）
-            let mainSmartFilteredEntries = smartFilteredEntries(
-                mainFilteredEntries,
-                localTagAssignments: model.localTagAssignments,
-                smartFilter: homeSmartFilterKind,
-                domainFilter: homeSmartDomainFilter
-            )
             let mainDisplayedEntries = sortedEntriesForDisplay(
-                mainSmartFilteredEntries,
+                mainFilteredEntries,
                 by: sortOption,
                 ascending: isSortAscending
             )
             let showsPendingInviteBanner = shouldShowPendingInviteBanner(
                 hasPendingInvite: model.pendingInviteRecord != nil
             )
-            let mainAvailableDomains = availableHomeDomains(from: mainVisibleEntries)
             let navigationContent = NavigationStack(path: $model.navigationPath) {
                 ScreenContainer {
                     tabContent(
                         mainDisplayedEntries: mainDisplayedEntries,
-                        mainAvailableDomains: mainAvailableDomains,
                         showsPendingInviteBanner: showsPendingInviteBanner
                     )
                     .overlay(alignment: .bottom) {
@@ -565,7 +549,11 @@ struct RootView: View {
                     SharedTagDetailSheet(
                         model: model,
                         remoteTagID: selectedSharedTagID,
-                        displayMode: displayModeBinding
+                        displayMode: displayModeBinding,
+                        sortOption: sortOptionBinding,
+                        isSortAscending: $isSortAscending,
+                        homeEntryLayout: homeEntryLayoutBinding,
+                        gridInfoVisible: $homeGridInfoVisible
                     )
                 }
             }
@@ -805,7 +793,6 @@ private struct MainScreen: View {
     @AppStorage(HomeBackgroundPreferenceStore.key) private var homeBackgroundRaw = HomeBackgroundStyle.defaultStyle.rawValue
     let entries: [URLRecord]
     let totalEntries: [URLRecord]
-    let availableDomains: [String]
     let pendingInviteRecord: PendingInviteRecord?
     @ObservedObject private var cardTints = TagTintPreferences.shared
     let localTags: [LocalTagSummary]
@@ -820,8 +807,6 @@ private struct MainScreen: View {
     @Binding var isSortAscending: Bool
     @Binding var homeEntryLayout: HomeEntryLayout
     @Binding var homeGridInfoVisible: Bool
-    @Binding var homeSmartFilter: HomeSmartFilterKind?
-    @Binding var homeSmartDomainFilter: String?
     @Binding var isShowingUsageGuide: Bool
     @Binding var isShowingSearchBar: Bool
     @Binding var isShowingMainMenu: Bool
@@ -877,8 +862,6 @@ private struct MainScreen: View {
                     searchQuery = ""
                     isShowingSearchBar = false
                     isShowingUsageGuide = false
-                    homeSmartFilter = nil
-                    homeSmartDomainFilter = nil
                     onCancelSelection()
                 }
             )
@@ -939,21 +922,6 @@ private struct MainScreen: View {
                 displayMode: $displayMode,
                 homeEntryLayout: $homeEntryLayout,
                 gridInfoVisible: $homeGridInfoVisible
-            )
-            .padding(.bottom, 8)
-
-            HomeSmartFilterRow(
-                smartFilter: homeSmartFilter,
-                domainFilter: homeSmartDomainFilter,
-                availableDomains: availableDomains,
-                onSelectSmartFilter: { kind in
-                    homeSmartFilter = homeSmartFilter == kind ? nil : kind
-                    if homeSmartFilter != nil { homeSmartDomainFilter = nil }
-                },
-                onSelectDomain: { domain in
-                    homeSmartDomainFilter = homeSmartDomainFilter == domain ? nil : domain
-                    if homeSmartDomainFilter != nil { homeSmartFilter = nil }
-                }
             )
             .padding(.bottom, 8)
 

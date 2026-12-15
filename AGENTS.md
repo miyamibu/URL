@@ -45,7 +45,7 @@ Phase 1a/1b の URL 保存契約をコア不変条件として守りつつ、承
 - Instrumentation: `./gradlew connectedDebugAndroidTest`
 
 ## AI / Release Work
-- AI/release作業では `docs/release/launch-go-checklist.md` と `.agents/skills/ai-release-gate/` を確認する。
+- AI/release作業では `docs/release/launch-go-checklist.md` のリリース条件と「AI Release Gate Skill」節を確認する。
 - commit/push/deploy/store/OpenAI submission/production secrets投入はユーザー明示指示なしに行わない。
 
 ## Zero-Cost Infrastructure Policy
@@ -68,10 +68,10 @@ Phase 1a/1b の URL 保存契約をコア不変条件として守りつつ、承
 - If physical-device validation is requested, first state whether the planned commands preserve app data. If they do not, stop and ask before running them.
 
 ## Device Install
-- When installing on a physical iPhone, use `.agents/skills/iphone-device-install/SKILL.md` first. Prefer the existing signed `Debug-iphoneos/URLSaveriOS.app` + `devicectl device install app` route before trying a fresh Xcode device build.
+- When installing on a physical iPhone, use the iPhone Device Install procedure in `docs/release/launch-go-checklist.md` first. Prefer the existing signed `Debug-iphoneos/URLSaveriOS.app` + `devicectl device install app` route before trying a fresh Xcode device build.
 
 ## iPhone Real Device Verification
-- When confirming an iPhone screen, operation, scroll behavior, share flow, picker flow, or UI regression, first read `/Users/mimac/.agents/skills/iphone-real-device-verification/SKILL.md`.
+- When confirming an iPhone screen, operation, scroll behavior, share flow, picker flow, or UI regression, follow the physical-device verification requirements in this section.
 - Prefer USB-connected physical iPhone + Appium/WebDriverAgent. If the repository provides a device-control script, use `IOS_CONTROL_BACKEND=appium` before falling back to visual-only methods.
 - iPhone Mirroring is only a fallback or visual aid. Do not use Mirroring-only clicks/screenshots as the primary basis for claiming physical-iPhone operation proof when Appium/WebDriverAgent is available or can reasonably be recovered.
 - Before reporting iPhone proof, confirm and report the active Bundle ID, physical device UDID, backend used, checked screens, performed operations, and captured screenshots/log artifacts.
@@ -122,8 +122,8 @@ Phase 1a/1b の URL 保存契約をコア不変条件として守りつつ、承
 
 ## UI / UX work
 
-- For UI/UX tasks, read `DESIGN.md` before editing code and keep long repeatable procedures in `.agents/skills/`.
-- For Android/iOS home, card list, tag management, detail tag sections, physical-device UI regression, or rollback/restoration work, first read `.agents/skills/rinbam-single-route/SKILL.md` and `docs/mobile-ui-regression-contract.md`, then run `python3 scripts/verify_mobile_ui_contract.py` before and after the change when those surfaces are in scope.
+- For UI/UX tasks, read `DESIGN.md` before editing code and follow the UI Design Brief, Image To UI Implementation, and Frontend Visual Review procedures there.
+- For Android/iOS home, card list, tag management, detail tag sections, physical-device UI regression, or rollback/restoration work, first read `docs/mobile-ui-regression-contract.md`, including its Rinbam Single Route procedure, then run `python3 scripts/verify_mobile_ui_contract.py` before and after the change when those surfaces are in scope.
 - Product source-of-truth priority is defined only in `docs/rinbam-canonical-spec.md#source-of-truth`. Collection / UserLabel を含む現行・退役判定は、その順位と同書の `Current And Compatibility-Only Features` に従う。
 - The top bookmark/book "使い方" button must open the rich illustrated usage-list page with sections such as "まず覚える", "便利な操作", and "共有とAI"; it must not open or replace that page with the first-run onboarding/spotlight overlay.
 - First-run onboarding and the manual "使い方" list are separate UI surfaces. After UI changes, verify the bookmark/book button on both canonical iOS and Android apps before reporting completion.

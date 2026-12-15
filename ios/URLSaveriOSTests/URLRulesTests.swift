@@ -61,6 +61,22 @@ final class URLRulesTests: XCTestCase {
         )
     }
 
+    func testNormalizedPathsPreserveInteriorSlashesAndRemoveOnlyTheTrailingRun() {
+        var level = [""]
+        for _ in 0...6 {
+            for body in level {
+                let path = "/" + body
+                let suffix = path.reversed().prefix { $0 == "/" }.count
+                let prefix = String(path.dropLast(suffix))
+                let expected = "https://example.com" + (prefix.isEmpty ? "/" : prefix) + "?q=%2F"
+                let normalized = URLRules.normalize("HTTPS://Example.COM:443" + path + "?q=%2F#fragment")
+                XCTAssertEqual(normalized, expected)
+                XCTAssertEqual(normalized.flatMap(URLRules.normalize), normalized)
+            }
+            level = level.flatMap { prefix in ["/", "x", "%2F"].map { prefix + $0 } }
+        }
+    }
+
     func testNormalizeMatchesSharedContractVectors() throws {
         let fixtureURL = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
@@ -187,6 +203,17 @@ final class URLRulesTests: XCTestCase {
                 "https://example.com/third?x=1",
             ]
         )
+    }
+
+    func testSharedProsePunctuationNeverBecomesPartOfAnExtractedURL() {
+        let url = "https://example.com/post?q=kept"
+        let marks = [".", ",", "、", "。", "!", "！", "?", "？", ";", "；"]
+        let suffixes = [""] + marks + marks.flatMap { first in marks.map { first + $0 } }
+        for suffix in suffixes {
+            let prose = "共有 " + url + suffix + " 次の行"
+            XCTAssertEqual(URLRules.extractForManualInput(prose), .found(url))
+            XCTAssertEqual(URLRules.extractAllFromCandidateGroups(.init(extraCandidates: [prose])).urls, [url])
+        }
     }
 
     func testExtractAcceptsInstagramReelFromSharedProseWithTrailingPunctuation() {

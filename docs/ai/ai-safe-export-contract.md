@@ -65,9 +65,9 @@ Exportはユーザー操作で生成されるローカルartifact。現在の実
 
 ## Multi-provider chooser
 
-- ホームの独立した入口は `AI` と表示し、providerは `ChatGPT`、`Gemini`、`Claude`、`DeepSeek` の順で選択する。
+- ホームの独立した入口は `AI` と表示し、providerは `ChatGPT`、`Gemini`、`Claude`、`DeepSeek`、`Muse` の順で選択する。
 - 4 providerは同じ自作タグ選択、eligible判定、preview、redaction、snapshot再検証、ZIP生成、OS共有を再利用する。provider別に出力対象や安全判定を緩めない。
-- AndroidのChatGPTは既存のアプリ直接共有を試し、利用できない場合はOS共有へfallbackする。Gemini / Claude / DeepSeekはOS共有を使用する。
+- AndroidのChatGPTは既存のアプリ直接共有を試し、利用できない場合はOS共有へfallbackする。Gemini / Claude / DeepSeek / MuseはOS共有を使用する。
 - iOSは全providerでOS共有シートを使用する。共有先の最終選択、質問入力、添付送信はユーザーが行い、自動添付や送信成功とは扱わない。
 - provider API、OAuth、MCP、質問の自動入力、自動送信、非公式private URL schemeは追加しない。ブランドassetは `docs/ai/ai-provider-brand-and-handoff.md` の公式アイコンと名称併記の境界を守る。
 

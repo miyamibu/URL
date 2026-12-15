@@ -1,0 +1,380 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>りんばむ 共有タグ下コントロール列 改善案</title>
+  <style>
+    :root {
+      --bg-beige: #F7F3EC;
+      --bg-beige-deep: #E9E1D7;
+      --panel: #FFFFFF;
+      --track: rgba(16, 32, 51, 0.08);
+      --text-primary: #252635;
+      --text-secondary: #6C665E;
+      --text-muted: #8B8278;
+      --accent: #1F6FD1;
+      --accent-soft: rgba(31, 111, 209, 0.14);
+      --on-accent: #FFFFFF;
+      --outline: rgba(16, 32, 51, 0.14);
+      --radius-pill: 999px;
+      --radius-rect: 10px;
+      --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Hiragino Sans", "Noto Sans JP", sans-serif;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 40px 24px 80px;
+      font-family: var(--font);
+      background: #F0F0F3;
+      color: var(--text-primary);
+      line-height: 1.5;
+    }
+
+    h1 { font-size: 20px; margin: 0 0 8px; }
+    .subtitle { font-size: 13px; color: var(--text-secondary); margin-bottom: 32px; }
+
+    .section { margin-bottom: 32px; }
+    .section-title { font-size: 15px; font-weight: 700; margin: 0 0 12px; }
+    .section-body { font-size: 13px; color: var(--text-secondary); margin: 0 0 16px; }
+    .section-body code {
+      background: rgba(0,0,0,0.05);
+      padding: 1px 5px;
+      border-radius: 4px;
+      font-family: "SF Mono", Menlo, monospace;
+      font-size: 12px;
+    }
+    .diff-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      gap: 16px;
+    }
+    .diff-card {
+      background: var(--panel);
+      border-radius: 16px;
+      padding: 16px;
+      box-shadow: 0 1px 4px rgba(0,0,0,0.06);
+    }
+    .diff-card h3 { font-size: 14px; margin: 0 0 10px; }
+    .diff-card ul { margin: 0; padding-left: 18px; font-size: 12px; color: var(--text-secondary); }
+    .diff-card li + li { margin-top: 6px; }
+
+    .plan {
+      background: var(--panel);
+      border-radius: 20px;
+      padding: 24px;
+      margin-bottom: 24px;
+      box-shadow: 0 1px 4px rgba(0,0,0,0.06);
+    }
+    .plan-title {
+      font-size: 15px;
+      font-weight: 700;
+      margin: 0 0 16px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .badge {
+      font-size: 11px;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--bg-beige-deep);
+      color: var(--text-secondary);
+    }
+    .badge.selected { background: var(--accent); color: var(--on-accent); }
+
+    .screen {
+      width: 375px;
+      min-height: 220px;
+      border-radius: 28px;
+      background: linear-gradient(180deg, var(--bg-beige) 0%, var(--bg-beige-deep) 100%);
+      margin: 0 auto 20px;
+      padding: 52px 16px 24px;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.10);
+      position: relative;
+      overflow: hidden;
+    }
+    .screen::before {
+      content: "";
+      position: absolute;
+      top: 0;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 126px;
+      height: 28px;
+      background: #111;
+      border-radius: 0 0 16px 16px;
+    }
+    .mock-title {
+      font-size: 17px;
+      font-weight: 700;
+      text-align: center;
+      margin-bottom: 22px;
+      color: var(--text-primary);
+    }
+    .tag-row {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 16px;
+      flex-wrap: wrap;
+    }
+    .tag-chip {
+      height: 28px;
+      padding: 0 14px;
+      border-radius: var(--radius-pill);
+      background: rgba(255,255,255,0.72);
+      border: 1px solid var(--outline);
+      display: inline-flex;
+      align-items: center;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-secondary);
+    }
+    .tag-chip.active { background: var(--text-primary); color: #FFF; border-color: var(--text-primary); }
+
+    /* 現行再現 */
+    .current-row {
+      display: flex;
+      gap: 8px;
+    }
+    .current-pill {
+      flex: 1 1 0;
+      min-width: 0;
+      height: 44px;
+      border-radius: var(--radius-pill);
+      border: 1px solid transparent;
+      background: rgba(16,32,51,0.08);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      padding: 0 8px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      white-space: nowrap;
+    }
+    .current-pill.primary { background: var(--accent); color: #FFF; }
+    .current-pill svg { width: 16px; height: 16px; flex-shrink: 0; }
+
+    /* 改善案 */
+    .proposal-row {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+    }
+    .proposal-segment {
+      width: 84px;
+      height: 34px;
+      border-radius: var(--radius-rect);
+      background: var(--track);
+      display: flex;
+      align-items: center;
+      padding: 3px;
+      flex-shrink: 0;
+    }
+    .segment-thumb {
+      width: 38px;
+      height: 28px;
+      background: #FFF;
+      border-radius: 7px;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.12);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .segment-thumb svg { width: 16px; height: 16px; color: var(--text-primary); }
+    .proposal-pill {
+      height: 34px;
+      border-radius: var(--radius-rect);
+      border: 1px solid var(--outline);
+      background: rgba(255,255,255,0.85);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      padding: 0 12px;
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--text-secondary);
+      white-space: nowrap;
+    }
+    .proposal-pill svg { width: 16px; height: 16px; flex-shrink: 0; }
+    .proposal-pill.accent {
+      background: var(--accent-soft);
+      border-color: transparent;
+      color: var(--accent);
+    }
+
+    .note {
+      font-size: 12px;
+      color: var(--text-muted);
+      margin-top: 12px;
+      padding-left: 12px;
+      border-left: 3px solid var(--bg-beige-deep);
+    }
+    .note strong { color: var(--text-secondary); }
+
+    .compare {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 16px;
+    }
+  </style>
+</head>
+<body>
+  <h1>りんばむ 共有タグ下コントロール列 改善案</h1>
+  <p class="subtitle">対象は共有タグ表示の直下にある「並び替え／表示方法／表示・非表示」の1行コントロール列のみ。ホーム全体やカードの再設計は行わない。</p>
+
+  <div class="section">
+    <h2 class="section-title">1. 現行実装の特定</h2>
+    <div class="diff-grid">
+      <div class="diff-card">
+        <h3>Android</h3>
+        <ul>
+          <li>ファイル: <code>app/.../ui/UrlSaverRoot.kt</code> 内 <code>HomeListControls</code></li>
+          <li>共有タグ行（<code>TagFilterRow</code>）の直下で呼ばれている</li>
+          <li>左から「並び替え」「表示方法」「表示/非表示」の3ピル</li>
+          <li>高さ 48dp、weight 均等、左右マージン 12dp</li>
+          <li>「表示方法」だけ <code>primary</code> 背景、他は <code>surfaceVariant</code></li>
+        </ul>
+      </div>
+      <div class="diff-card">
+        <h3>iOS</h3>
+        <ul>
+          <li>ファイル: <code>ios/URLSaveriOS/UI/AppChrome.swift</code> 内 <code>MainEntryListControlRow</code></li>
+          <li>同じく共有タグ行（<code>SharedTagSection</code>）の直下</li>
+          <li>左から「並び替え」「表示方法」「表示/非表示」</li>
+          <li>高さ 44pt、丸いカプセル、3つを均等に配置</li>
+          <li>並び替えは Menu＋Picker、表示方法はアイコン＋ラベル</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+
+  <div class="section">
+    <h2 class="section-title">2. 両OS間の差分</h2>
+    <div class="diff-card" style="max-width: 760px; margin: 0 auto;">
+      <ul>
+        <li><strong>並び順：</strong>両OSとも「並び替え→表示方法→表示/非表示」だが、Android は「表示方法」が中央、iOS も同じ。</li>
+        <li><strong>見た目の高さ：</strong>Android 48dp vs iOS 44pt。高さ・余白が微妙にずれている。</li>
+        <li><strong>選択状態の表現：</strong>Android は「表示方法」だけ濃い primary 背景。iOS も同じく「表示方法」が強調。</li>
+        <li><strong>並び替えUI：</strong>Android は DropdownMenu、iOS は Menu＋Picker。操作の意味は同じ。</li>
+        <li><strong>アイコン：</strong>Android は outlined マテリアルアイコン、iOS は SF Symbols。意図は同じ。</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="plan">
+    <div class="plan-title">現行再現 <span class="badge">参考</span></div>
+    <div class="screen">
+      <div class="mock-title">りんばむ</div>
+      <div class="tag-row">
+        <span class="tag-chip active">動画</span>
+        <span class="tag-chip">SNS</span>
+        <span class="tag-chip">メモあり</span>
+      </div>
+      <div class="current-row">
+        <div class="current-pill">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 16V4M7 8l3-3m-3 3l3 3M17 8v12m0-8l-3 3m3-3l3 3"/></svg>
+          <span>追加日 ▾</span>
+        </div>
+        <div class="current-pill primary">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
+          <span>表示方法</span>
+        </div>
+        <div class="current-pill">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z"/><circle cx="12" cy="12" r="3"/></svg>
+          <span>表示</span>
+        </div>
+      </div>
+    </div>
+    <p class="note"><strong>現行の課題：</strong>3ピルが似た質感で並び、どれが「状態表示」でどれが「切替」か分かりにくい。高さが48/44で OS 間でずれている。</p>
+  </div>
+
+  <div class="plan">
+    <div class="plan-title">
+      改善案A：セグメントで区切る
+      <span class="badge selected">推奨</span>
+    </div>
+    <div class="screen">
+      <div class="mock-title">りんばむ</div>
+      <div class="tag-row">
+        <span class="tag-chip active">動画</span>
+        <span class="tag-chip">SNS</span>
+        <span class="tag-chip">メモあり</span>
+      </div>
+      <div class="proposal-row">
+        <div class="proposal-segment">
+          <div class="segment-thumb">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>
+          </div>
+        </div>
+        <div class="proposal-pill">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 16V4M7 8l3-3m-3 3l3 3M17 8v12m0-8l-3 3m3-3l3 3"/></svg>
+          <span>追加日 ▾</span>
+        </div>
+        <div class="proposal-pill accent">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z"/><circle cx="12" cy="12" r="3"/></svg>
+          <span>表示</span>
+        </div>
+      </div>
+    </div>
+    <p class="note"><strong>狙い：</strong>「表示方法」だけ2択のセグメントにすることで、タグピル列と操作列を視覚的に分離。並び替えと表示/非表示はピルに残し、選択状態が色で分かるようにする。</p>
+  </div>
+
+  <div class="plan">
+    <div class="plan-title">改善案B：ピル統一で整える</div>
+    <div class="screen">
+      <div class="mock-title">りんばむ</div>
+      <div class="tag-row">
+        <span class="tag-chip active">動画</span>
+        <span class="tag-chip">SNS</span>
+        <span class="tag-chip">メモあり</span>
+      </div>
+      <div class="proposal-row">
+        <div class="proposal-pill" style="flex: 1 1 0; justify-content: center; border-radius: 999px;">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 16V4M7 8l3-3m-3 3l3 3M17 8v12m0-8l-3 3m3-3l3 3"/></svg>
+          <span>追加日 ▾</span>
+        </div>
+        <div class="proposal-pill" style="flex: 1 1 0; justify-content: center; border-radius: 999px; background: var(--text-primary); color: #FFF; border-color: transparent;">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
+          <span>表示方法</span>
+        </div>
+        <div class="proposal-pill accent" style="flex: 1 1 0; justify-content: center; border-radius: 999px;">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z"/><circle cx="12" cy="12" r="3"/></svg>
+          <span>表示</span>
+        </div>
+      </div>
+    </div>
+    <p class="note"><strong>狙い：</strong>現行ピル形状を維持しつつ、高さを34に抑え、タップ領域は透明拡張で確保。ON/選択中だけ色を変えて状態を明確にする。工数は最小。</p>
+  </div>
+
+  <div class="section">
+    <h2 class="section-title">3. 改善の方向性</h2>
+    <div class="compare">
+      <div class="diff-card">
+        <h3>どちらの案でも統一する点</h3>
+        <ul>
+          <li>対象は共有タグ下のコントロール列のみ</li>
+          <li>高さを 34dp/pt に統一（現行は 48/44）</li>
+          <li>左右マージン 16、ピル間ギャップ 8</li>
+          <li>タップ領域は Android 48 / iOS 44 を確保（透明拡張）</li>
+          <li>文字 13sp/pt、Medium、1行固定</li>
+          <li>並び順は現行「並び替え→表示方法→表示/非表示」のまま</li>
+        </ul>
+      </div>
+      <div class="diff-card">
+        <h3>選択のポイント</h3>
+        <ul>
+          <li><strong>案A（推奨）:</strong> タグ列と操作列の質感を分けたい場合</li>
+          <li><strong>案B:</strong> 現行ピル感を残しつつ軽く整えたい場合</li>
+          <li>どちらもホーム全体・カード構成には手を入れない</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

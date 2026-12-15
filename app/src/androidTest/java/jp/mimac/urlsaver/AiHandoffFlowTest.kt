@@ -77,10 +77,10 @@ class AiHandoffFlowTest {
         composeRule.onNodeWithContentDescription("追加").assertIsDisplayed()
         capture("01-home.png")
 
-        listOf("ChatGPT", "Gemini", "Claude", "DeepSeek").forEachIndexed { index, provider ->
+        listOf("ChatGPT", "Gemini", "Claude", "DeepSeek", "Muse").forEachIndexed { index, provider ->
             composeRule.onNodeWithContentDescription("AI").performClick()
             waitForText("AIを選ぶ")
-            listOf("ChatGPT", "Gemini", "Claude", "DeepSeek").forEach {
+            listOf("ChatGPT", "Gemini", "Claude", "DeepSeek", "Muse").forEach {
                 composeRule.onNodeWithText(it).assertIsDisplayed()
             }
             if (index == 0) capture("02-provider-chooser.png")

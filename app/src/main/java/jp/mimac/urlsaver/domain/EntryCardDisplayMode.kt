@@ -31,22 +31,3 @@ data class HomeEntryDisplayPreferences(
     val layout: HomeEntryLayout = HomeEntryLayout.LIST,
     val gridShowsInfo: Boolean = true,
 )
-
-/**
- * Static smart filters for the home list. Mutually exclusive; null = no filter.
- * Domain-level so both the UI and ViewModel can reason about the selection.
- */
-enum class HomeStaticFilter(
-    val label: String,
-) {
-    UNTAGGED("タグなし"),
-    RECENT_7_DAYS("最近7日"),
-    WITH_MEMO("メモあり"),
-    ;
-
-    companion object {
-        fun toggled(current: HomeStaticFilter?): HomeStaticFilter? =
-            if (current == null) UNTAGGED else null
-    }
-}
-

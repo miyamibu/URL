@@ -40,6 +40,7 @@ class ExportScreenTest {
                 AiHandoffProvider.GEMINI,
                 AiHandoffProvider.CLAUDE,
                 AiHandoffProvider.DEEP_SEEK,
+                AiHandoffProvider.MUSE,
             ),
             AiHandoffProvider.entries,
         )
@@ -47,6 +48,7 @@ class ExportScreenTest {
         assertEquals("https://gemini.google.com/", AiHandoffProvider.GEMINI.officialDestination)
         assertEquals("https://claude.ai/new", AiHandoffProvider.CLAUDE.officialDestination)
         assertEquals("https://chat.deepseek.com/", AiHandoffProvider.DEEP_SEEK.officialDestination)
+        assertEquals("https://muse.ai/", AiHandoffProvider.MUSE.officialDestination)
     }
 
     @Test

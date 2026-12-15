@@ -38,6 +38,8 @@ fun TagFilterRow(
     tags: List<TagWithCount>,
     onOpenTag: (Long) -> Unit,
     onCreateTag: () -> Unit,
+    selectedTagId: Long? = null,
+    onSelectTag: ((Long) -> Unit)? = null,
     headingColor: Color? = null,
     tagColorChoices: Map<String, TagColorChoice> = emptyMap(),
     onEditColor: ((TagWithCount) -> Unit)? = null,
@@ -72,7 +74,14 @@ fun TagFilterRow(
                     label = tag.name,
                     contentDescription = tag.name,
                     tagColorChoice = tagColorChoices.choiceFor(TagColorKey.forTag(tag)),
-                    onClick = { onOpenTag(tag.id) },
+                    selected = tag.id == selectedTagId,
+                    onClick = {
+                        if (onSelectTag != null) {
+                            onSelectTag(tag.id)
+                        } else {
+                            onOpenTag(tag.id)
+                        }
+                    },
                     onDoubleClick = onEditColor?.let { editColor -> { editColor(tag) } },
                 )
             }
@@ -84,6 +93,7 @@ fun TagFilterRow(
 @Composable
 private fun TagChip(
     label: String,
+    selected: Boolean = false,
     compact: Boolean = false,
     labelFontSize: androidx.compose.ui.unit.TextUnit = androidx.compose.ui.unit.TextUnit.Unspecified,
     contentDescription: String? = null,
@@ -96,7 +106,7 @@ private fun TagChip(
 
     OrbitFilterChip(
         label = label,
-        selected = pressed,
+        selected = pressed || selected,
         compact = compact,
         labelFontSize = labelFontSize,
         tagColorChoice = tagColorChoice,
