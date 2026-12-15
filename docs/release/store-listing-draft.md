@@ -1,12 +1,12 @@
 # Store Listing Draft
 
 ## Goal
-App Store / Google Play へ提出する文言を、現在の source baseline（Android `1.0.28 (versionCode=45)` / iOS `1.0.28 (build=44)`）と、実際に選択した release mode に一致させる。
+App Store / Google Play へ提出する文言を、現在の source baseline（Android `1.0.29 (versionCode=46)` / iOS `1.0.29 (build=45)`）と、実際に選択した release mode に一致させる。
 
 ## Current source snapshot (manifest-backed)
 
-- Android: `jp.miyamibu.urlalbum`, `versionName=1.0.28`, `versionCode=45`
-- iOS: `com.mibu.codebridge.ios`, `shortVersion=1.0.28`, `build=44`; share extension `com.mibu.codebridge.ios.share`
+- Android: `jp.miyamibu.urlalbum`, `versionName=1.0.29`, `versionCode=46`
+- iOS: `com.mibu.codebridge.ios`, `shortVersion=1.0.29`, `build=45`; share extension `com.mibu.codebridge.ios.share`
 - Supabase migration head: `20261115120000_list_shared_tag_group_invites.sql`
 
 ## App Identity

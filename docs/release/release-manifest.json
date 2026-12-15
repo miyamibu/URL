@@ -3,15 +3,15 @@
   "product": "りんばむ",
   "android": {
     "applicationId": "jp.miyamibu.urlalbum",
-    "versionName": "1.0.28",
-    "versionCode": 45,
+    "versionName": "1.0.29",
+    "versionCode": 46,
     "source": "app/build.gradle.kts"
   },
   "ios": {
     "bundleId": "com.mibu.codebridge.ios",
     "shareExtensionBundleId": "com.mibu.codebridge.ios.share",
-    "shortVersion": "1.0.28",
-    "build": 44,
+    "shortVersion": "1.0.29",
+    "build": 45,
     "appPlist": "ios/URLSaveriOS/Info.plist",
     "shareExtensionPlist": "ios/URLSaverShareExtension/Info.plist",
     "project": "ios/URLSaveriOS.xcodeproj/project.pbxproj"

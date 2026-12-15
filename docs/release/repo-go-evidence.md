@@ -1,6 +1,12 @@
 # REPO_GO Evidence
 
-## 2026-12-15 • 1.0.28 candidate, Android 45 / iOS 44
+## 2026-12-15 • 1.0.29 submission candidate, Android 46 / iOS 45
+
+Google Play already distributes 1.0.28 (45). App Store Connect rejected reuse of build 44. Only version metadata changes from the tested code below. Use the cloud-enabled archive configuration for distribution and verify the application, widget, and share extension versions together. Store approval and physical-device QA remain pending.
+
+## 2026-12-15 • 1.0.28 verification builds, superseded
+
+The IPA hash below identifies the local-only validation build. The cloud-enabled 44 export was checked against 1.0.27 (42) and rejected for its duplicate build number. Neither 44 nor Android 45 should be submitted again.
 
 Source 70a0b07e and merge 12fe7399 have identical trees. The missing root views were reconstructed from the November baseline and reconciled with the surviving tag and provider changes. Exact parity with uncommitted root views before their loss is unverified.
 
@@ -171,8 +177,8 @@ Still open at the time of the 2026-08-22 freeze (external, owner-gated): product
 
 ## Current source snapshot (manifest-backed)
 
-- Android: `jp.miyamibu.urlalbum`, `versionName=1.0.28`, `versionCode=45`
-- iOS: `com.mibu.codebridge.ios`, `shortVersion=1.0.28`, `build=44`; share extension `com.mibu.codebridge.ios.share`
+- Android: `jp.miyamibu.urlalbum`, `versionName=1.0.29`, `versionCode=46`
+- iOS: `com.mibu.codebridge.ios`, `shortVersion=1.0.29`, `build=45`; share extension `com.mibu.codebridge.ios.share`
 - Supabase migration head: `20261115120000_list_shared_tag_group_invites.sql`
 - Machine-readable source: `docs/release/release-manifest.json`
 
