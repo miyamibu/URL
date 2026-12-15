@@ -102,15 +102,14 @@ final class BackupArchiveBuilderTests: XCTestCase {
         XCTAssertEqual(reparsed.tags, ["タグ"])
     }
 
-    func testArchiveFileNameMatchesAndroidFormat() {
-        let knownDate = Date(timeIntervalSince1970: 1_700_000_000) // 2023-11-14 (UTC)
-        let formatter = DateFormatter()
-        formatter.calendar = Calendar(identifier: .gregorian)
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = TimeZone(identifier: "Asia/Tokyo")
-        formatter.dateFormat = "yyyyMMdd-HHmmss"
-        let expected = "rinbam-backup-\(formatter.string(from: knownDate)).zip"
-        XCTAssertEqual(RinbamBackup.archiveFileName(now: knownDate), expected)
+    func testArchiveFileNameMatchesAndroidFormat() throws {
+        // Both platforms use device-local time. Keep the wall clock fixed across CI and developer machines.
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .current
+        let localDate = try XCTUnwrap(calendar.date(from: DateComponents(
+            year: 2023, month: 11, day: 15, hour: 7, minute: 13, second: 20
+        )))
+        XCTAssertEqual(RinbamBackup.archiveFileName(now: localDate), "rinbam-backup-20231115-071320.zip")
     }
 
     // MARK: - DEFLATE（Android書き出しZIP）読み取り
